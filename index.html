@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="theme-color" content="#18374f"><meta name="robots" content="noindex"><title>Pilotage — Essai</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icone-192.png"><link rel="stylesheet" href="style.css"></head>
+<body>
+<header><strong>Pilotage · Essai</strong><span id="version"></span></header>
+<main>
+<section id="blocage" class="carte erreur" hidden><h2>Le stockage ne fonctionne pas ici</h2><p id="blocageTexte"></p><p>Ouvrez l'application dans Chrome, hors navigation privée.</p></section>
+<div id="contenu" hidden>
+<section id="maj" class="carte maj" hidden><h2>Mise à jour disponible</h2><p>Vos données restent en place.</p><button id="activer" class="principal">Mettre à jour</button></section>
+<section class="carte"><h2>Code de contrôle</h2><div class="code" id="code"></div><p id="nombre"></p><p id="comparaison" class="comparaison"></p>
+<button id="memoriser" class="principal">Mémoriser ce code</button><button id="installer" class="principal" hidden>Installer l'application</button><ul id="etat"></ul></section>
+<section class="carte"><h2>Saisie d'essai · 3E-DEMO</h2><p class="aide">Élèves fictifs. Un second appui retire le résultat.</p><div id="parties" class="parties"></div><div id="eleves"></div></section>
+<section class="carte"><h2>Sauvegarde et restauration</h2><label for="espace">Espace ouvert</label><select id="espace"></select>
+<button id="sauver" class="principal">Sauvegarder</button><label class="bouton">Choisir une sauvegarde<input id="fichier" type="file"></label>
+<div id="apercu" class="apercu" hidden><div id="apercuTexte"></div><button id="restaurer" class="principal"></button></div>
+<p class="aide">Fichier non chiffré : données fictives uniquement.</p></section>
+<section class="carte"><h2>Résultats des essais</h2><div id="essais"></div>
+<button id="auto">Autocontrôle des fichiers abîmés</button><ul id="autoResultat"></ul><button id="chercher">Rechercher une mise à jour</button>
+<button id="copier" class="principal">Copier le rapport</button><textarea id="rapport" rows="12" readonly hidden aria-label="Rapport"></textarea></section>
+</div></main><div id="alerte" class="alerte" role="alert" hidden><ul id="alerteListe"></ul><button id="alerteFermer">Fermer</button></div><div id="message" class="message" role="status"></div>
+<script src="version.js"></script><script src="metier.js"></script><script src="stockage.js"></script><script src="interface.js"></script>
+</body></html>
