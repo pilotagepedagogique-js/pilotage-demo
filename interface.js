@@ -25,12 +25,16 @@ const Interface = (() => {
 
   /* File d'attente : chaque geste accepté est exécuté, dans l'ordre. Aucun n'est ignoré.
      L'échec de l'action et l'échec de l'affichage qui suit donnent deux messages différents. */
+  /* Un refus normal d'une règle métier (séance clôturée, nom en double…) n'est pas une erreur technique. */
+  const technique = (operation, e) => !Object.hasOwn(Metier.gestes, operation) || !e || e.name !== "Error" || !!e.code_technique;
+  addEventListener("error", e => Assistance.noter("page", "action", e.error, String(e.filename || "").split("/").pop(), e.lineno));
+  addEventListener("unhandledrejection", e => Assistance.noter("page", "action", e.reason));
   let file = Promise.resolve(), afficher = async () => {};
-  function commande({ nom, echec = "non enregistré.", faire, succes, affichage = true }) {
+  function commande({ nom, operation = "page", echec = "non enregistré.", faire, succes, affichage = true }) {
     file = file.then(async () => {
       let r;
-      try { r = await faire(); } catch (e) { console.error(e); alerter(nom + " : " + echec + " " + (e && e.message || e)); try { await afficher(); } catch (x) { console.error(x); } return; }
-      try { if (affichage) await afficher(); } catch (e) { console.error(e); alerter(nom + " : action terminée, mais l'écran n'a pas pu être actualisé. Rouvrez l'application pour vérifier."); return; }
+      try { r = await faire(); } catch (e) { console.error(e); if (technique(operation, e)) await Assistance.noter(operation, "action", e); alerter(nom + " : " + echec + " " + (e && e.message || e)); try { await afficher(); } catch (x) { console.error(x); } return; }
+      try { if (affichage) await afficher(); } catch (e) { console.error(e); await Assistance.noter(operation, "affichage", e); alerter(nom + " : action terminée, mais l'écran n'a pas pu être actualisé. Rouvrez l'application pour vérifier."); return; }
       const m = succes && succes(r); if (m) message(m, "ok");
     });
     return file;

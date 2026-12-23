@@ -4,8 +4,8 @@ body{margin:0;background:#f2f5f8;color:var(--encre);font:16px/1.45 system-ui,san
 .app{display:grid;grid-template-columns:240px minmax(0,1fr);max-width:1300px;margin:auto;min-height:100vh}
 aside{background:#18374f;color:#fff;padding:22px 14px;position:sticky;top:0;height:100vh;overflow:auto}.marque{display:block;font-size:18px;margin:0 8px 20px}
 #cote button{width:100%;margin:2px 0;display:flex;gap:12px;align-items:center;text-align:left;border:0;background:transparent;color:#deebf4}#cote [aria-current]{background:#ffffff1f;color:#fff}
-header{position:sticky;top:0;z-index:2;background:#fff;border-bottom:1px solid var(--ligne);display:flex;justify-content:space-between;align-items:center;gap:8px;padding:calc(10px + env(safe-area-inset-top)) 16px 10px}header strong{visibility:hidden}
-header span{font-size:13px;background:#fff0d1;color:#6d430a;border-radius:9px;padding:3px 9px;font-weight:650;max-width:60%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header{position:sticky;top:0;z-index:2;background:#fff;border-bottom:1px solid var(--ligne);display:flex;justify-content:space-between;align-items:center;gap:8px;padding:calc(10px + env(safe-area-inset-top)) 16px 10px}header strong{visibility:hidden;white-space:nowrap;flex:none}
+header span{font-size:13px;background:#fff0d1;color:#6d430a;border-radius:9px;padding:3px 9px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 main{max-width:760px;margin:auto;padding:16px 16px 60px}
 #bas{display:none}
 h1{font-size:26px;line-height:1.15;margin:0}h2{font-size:18px;margin:0 0 8px}.section{margin:22px 0 8px}p{margin:6px 0}.titre{margin:4px 0 14px}
@@ -22,7 +22,10 @@ select,textarea,input{width:100%;display:block}button,.bouton{font-weight:650;cu
 details{margin:0 0 12px}summary{cursor:pointer;min-height:48px;padding:12px 0;font-weight:700}.famille{background:#fff;border:1px solid var(--ligne);border-radius:14px;overflow:hidden}.famille summary{padding:12px 16px}.famille .grille{padding:0 10px 10px}
 .famille.bleu summary{color:var(--bleu)}.famille.vert summary{color:var(--vert)}.famille.violet summary{color:var(--violet)}.famille.ocre summary{color:var(--ocre)}
 .ligne{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid #edf1f5;padding:8px 0}.qui{flex:1 1 90px}.choix{display:flex;gap:5px;flex:none;align-items:center;flex-wrap:wrap;justify-content:flex-end}.ligne .choix{max-width:72%}.choix button{min-width:46px;padding-left:6px;padding-right:6px}.choix .principal,.choix .petit{padding:6px 11px}
-.ligne:first-child{border-top:0}.ligne.haute{flex-wrap:wrap}.haute .qui{flex:1 1 100%}.haute .choix{flex:1 1 100%;max-width:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.ligne:first-child{border-top:0}[data-cle]>.ligne:first-child{border-top:1px solid #edf1f5}
+.nomEleve{border:0;background:none;padding:2px 0;width:100%;text-align:left;font-weight:400}.nomEleve strong{text-decoration:underline;text-decoration-color:#b9c9d7;text-underline-offset:3px}.repere{display:inline-block;margin:0 6px;font-size:13px;font-weight:650;background:#e4ebf2;border-radius:7px;padding:0 6px;white-space:nowrap}
+.barre{position:sticky;top:calc(44px + env(safe-area-inset-top));z-index:1;background:#fff;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 8px;padding:6px 0;border-bottom:1px solid var(--ligne)}.barre .bilan{margin:0;grid-column:1/-1;white-space:nowrap}.barre button{white-space:nowrap}.barre small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.choix.quatre{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}.parcours s{color:var(--doux)}.prive{border:2px solid var(--rouge)}.prive h2,p.erreur{color:var(--rouge)}p.bon{color:var(--vert)}.ligne.haute{flex-wrap:wrap}.haute .qui{flex:1 1 100%}.haute .choix{flex:1 1 100%;max-width:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
 .bloc{border-top:1px solid #edf1f5;padding:10px 0}.bloc .choix{justify-content:flex-start;margin-top:7px}
 .compteurs{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin-bottom:12px}.compteurs div{background:#fff;border:1px solid var(--ligne);border-radius:12px;padding:8px;text-align:center}.compteurs strong{font-size:22px;display:block;line-height:1.2}
 .badge{font-size:13px;font-weight:650;border-radius:9px;padding:3px 9px;background:#eef3f7;display:inline-block}.badge.ocre{background:#fff0d1;color:#6d430a}.badge.rouge{background:#f9dce0;color:var(--rouge)}

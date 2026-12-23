@@ -2,7 +2,7 @@
    Correspondance avec le dossier B2 : activite = activite_seance, observation = observation_ecrite. */
 "use strict";
 const Metier = (() => {
-  const FORMAT = "pilotage-pedagogique/backup_complet", VERSION_FORMAT = 2, TAILLE_MAX = 50000000;
+  const FORMAT = "pilotage-pedagogique/backup_complet", FORMAT_SECOURS = "pilotage-pedagogique/export_secours", VERSION_FORMAT = 2, TAILLE_MAX = 50000000;
   const RESULTATS = ["+", "±", "−", "NT"];
   const PRESENCES = { a_verifier: "À vérifier", present: "Présent", absent: "Absent", retard: "Retard" };
   const PROGRESSIONS = { non_commence: "Non commencé", en_cours: "En cours", termine: "Terminé", a_reprendre: "À reprendre" };
@@ -74,6 +74,11 @@ const Metier = (() => {
     appel: { seance_id: estUuid, inscription_id: estUuid, statut_initial: nul(estPresence), ...ETAT },
     correction_appel: { appel_id: estUuid, rang: estEntier, nature: parmi("saisie", "regularisation", "arrivee", "annulation"), avant: v => !ecart(v, ETAT), apres: v => !ecart(v, ETAT) }
   };
+  /* Schéma 4 : numéro fixe de chaque inscription, et nature de chaque ligne de l'historique du travail écrit. */
+  const CHAMPS_4 = {
+    ...CHAMPS, inscription: { ...CHAMPS.inscription, numero: estEntier },
+    observation_revision: { ...CHAMPS_1.observation_revision, nature: parmi("indeterminee", "observation", "retrait", "annulation"), rang: nul(estEntier), annule_id: nul(estUuid) }
+  };
   const LIENS_1 = {
     inscription: { eleve_id: "eleve", classe_id: "classe" }, partie: { chapitre_id: "chapitre" }, activite: { partie_id: "partie", seance_id: "seance" },
     seance: { classe_id: "classe" }, observation: { activite_id: "activite", inscription_id: "inscription" }, observation_revision: { observation_id: "observation" }
@@ -86,20 +91,43 @@ const Metier = (() => {
     progression_classe: { classe_id: "classe", partie_id: "partie" }, evenement_progression: { progression_id: "progression_classe", seance_id: "seance" },
     appel: { seance_id: "seance", inscription_id: "inscription" }, correction_appel: { appel_id: "appel" }
   };
+  const LIENS_4 = { ...LIENS, observation_revision: { ...LIENS_1.observation_revision, annule_id: "observation_revision" } };
   const UNIQUES_1 = [["inscription", "eleve_id", "classe_id"], ["inscription", "classe_id", "ordre"], ["partie", "chapitre_id", "ordre"], ["observation", "activite_id", "inscription_id"]];
   const UNIQUES = [...UNIQUES_1, ["annee_scolaire", "libelle"], ["periode", "annee_id", "ordre"], ["niveau", "code"], ["matiere", "code"], ["classe", "annee_id", "nom"], ["preparation", "partie_id"],
     ["preparation_version", "preparation_id", "numero_version"], ["idee_generale", "preparation_version_id", "ordre"], ["activite_modele", "preparation_version_id", "cle"], ["activite", "seance_id", "partie_id", "cle"],
     ["progression_classe", "classe_id", "partie_id"], ["evenement_progression", "progression_id", "rang"], ["appel", "seance_id", "inscription_id"], ["correction_appel", "appel_id", "rang"]];
+  const UNIQUES_4 = [...UNIQUES, ["inscription", "classe_id", "numero"]];
+  const selon = (schema, un, trois, quatre) => schema >= 4 ? quatre : schema >= 3 ? trois : un;
   const NOMS = { classe: "une classe", niveau: "un niveau", matiere: "une matière", annee_scolaire: "une année", periode: "une période" };
 
   const champsDe = (n, schema) => n === "meta" ? { cle: v => /^migration_\d+$/.test(v), de: estEntier, vers: estEntier, date: estDate }
-    : { ...COMMUNS, ...(schema >= 3 ? CHAMPS : CHAMPS_1)[n], ...(n === "observation" && schema >= 2 ? { origine: parmi("saisie") } : {}) };
+    : { ...COMMUNS, ...selon(schema, CHAMPS_1, CHAMPS, CHAMPS_4)[n], ...(n === "observation" && schema >= 2 ? { origine: parmi("saisie") } : {}) };
   /* Mêmes champs, ni plus ni moins, chacun du bon type. Renvoie le premier écart. */
   function ecart(objet, regles) {
     if (!estObjet(objet)) return "objet attendu";
     for (const c of Object.keys(objet)) if (!Object.hasOwn(regles, c)) return "champ inattendu";
     for (const [c, regle] of Object.entries(regles)) { if (!Object.hasOwn(objet, c)) return "champ manquant : " + c; if (!regle(objet[c])) return "valeur invalide : " + c; }
     return null;
+  }
+
+  /* Relit l'historique d'une observation. Seules les lignes « observation » non retirées forment le parcours.
+     Les changements antérieurs au schéma 4 sont de nature indéterminée : on n'en garde que le dernier résultat (base). */
+  function parcours(o, lignes) {
+    /* Chaque ligne doit d'abord respecter les règles du schéma 4, être rattachée à cette observation et n'apparaître qu'une fois. */
+    const regles = champsDe("observation_revision", 4);
+    if (ecart(o, champsDe("observation", 4)) || lignes.some(r => ecart(r, regles) || r.observation_id !== o.id) || new Set(lignes.map(r => r.id)).size !== lignes.length) return { depart: null, base: null, anciennes: [], nouvelles: [], valides: [], erreur: true };
+    const anciennes = lignes.filter(r => r.nature === "indeterminee").sort((a, b) => a.cree_le < b.cree_le ? -1 : 1), nouvelles = lignes.filter(r => r.nature !== "indeterminee").sort((a, b) => a.rang - b.rang);
+    const solde = v => anciennes.filter(r => r.nouvelle_valeur === v).length - anciennes.filter(r => r.ancienne_valeur === v).length, valeurs = [null, ...RESULTATS];
+    const depart = valeurs.find(b => valeurs.every(v => solde(v) === (v === b) - (v === null))), valides = []; let base = depart, etat = depart;
+    let erreur = depart === undefined || lignes.length !== o.revision || anciennes.some(r => r.ancienne_valeur === r.nouvelle_valeur || r.rang !== null || r.annule_id !== null);
+    nouvelles.forEach((r, k) => {
+      if (r.rang !== anciennes.length + k + 1 || r.ancienne_valeur !== etat) erreur = true;
+      if (r.nature === "observation") { if (r.nouvelle_valeur === null || r.annule_id !== null) erreur = true; valides.push(r); }
+      else { if (etat === null) erreur = true; const retiree = valides.pop(); if (r.annule_id !== (retiree ? retiree.id : null)) erreur = true; if (!retiree) base = null; if (r.nouvelle_valeur !== (valides.length ? valides.at(-1).nouvelle_valeur : base)) erreur = true; }
+      etat = r.nouvelle_valeur;
+    });
+    if (etat !== o.resultat) erreur = true;
+    return { depart, base, anciennes, nouvelles, valides, erreur: !!erreur };
   }
 
   /* Contrôle d'un contenu. complet = toute la base ; sinon seules les tables chargées sont contrôlées. */
@@ -116,11 +144,11 @@ const Metier = (() => {
     if (pb.length) return pb;
     const index = {}, tous = new Set();
     for (const n of presentes) { index[n] = new Map(); for (const l of t[n]) { const c = n === "meta" ? l.cle : l.id; if (tous.has(c)) pb.push("Identifiant en double : " + n); tous.add(c); index[n].set(c, l); } }
-    for (const [n, liens] of Object.entries(schema >= 3 ? LIENS : LIENS_1)) if (index[n]) for (const [champ, cible] of Object.entries(liens)) if (index[cible]) for (const l of t[n])
+    for (const [n, liens] of Object.entries(selon(schema, LIENS_1, LIENS, LIENS_4))) if (index[n]) for (const [champ, cible] of Object.entries(liens)) if (index[cible]) for (const l of t[n])
       if (l[champ] !== null && !index[cible].has(l[champ])) pb.push("Lien rompu : " + n + "." + champ);
     for (const m of t.meta || []) if (m.cle !== "migration_" + m.vers || m.de >= m.vers || m.vers > schema) pb.push("Migration incohérente");
     if (pb.length) return pb;
-    for (const [n, ...champs] of schema >= 3 ? UNIQUES : UNIQUES_1) if (index[n]) {
+    for (const [n, ...champs] of selon(schema, UNIQUES_1, UNIQUES, UNIQUES_4)) if (index[n]) {
       const vus = new Set(); for (const l of t[n]) { const c = champs.map(x => l[x]).join("|"); if (vus.has(c)) pb.push(NOMS[n] ? "Il existe déjà " + NOMS[n] + " avec ce nom" : "Doublon : " + n); vus.add(c); }
     }
     const lire = (n, i) => index[n] && index[n].get(i);
@@ -132,6 +160,7 @@ const Metier = (() => {
       /* L'historique doit mener de « non observé » au résultat actuel, avec une ligne par révision. */
       const h = new Map(t.observation.map(o => [o.id, []])); for (const r of t.observation_revision) h.get(r.observation_id).push(r);
       for (const o of t.observation) {
+        if (schema >= 4) { if (parcours(o, h.get(o.id)).erreur) pb.push("Historique incohérent avec le résultat"); continue; }
         const l = h.get(o.id), solde = v => l.filter(r => r.nouvelle_valeur === v).length - l.filter(r => r.ancienne_valeur === v).length;
         if (l.length !== o.revision || l.some(r => r.ancienne_valeur === r.nouvelle_valeur) || [null, ...RESULTATS].some(v => solde(v) !== (v === o.resultat) - (v === null))) pb.push("Historique incohérent avec le résultat");
       }
@@ -174,18 +203,39 @@ const Metier = (() => {
   const ordonner = e => Object.fromEntries(Object.keys(ETAT).map(c => [c, e[c]])), etatDe = ordonner;
   const ETAT_VIDE = { statut: "a_verifier", retard_min: null, heure_arrivee_connue: null, motif: null, arrivee_constatee: false };
 
+  /* Erreur portant un code technique court, seul repris dans le journal. */
+  const erreurCodee = (code, texte) => Object.assign(new Error(texte), { code_technique: code });
+  const refuserHistorique = () => { throw erreurCodee("historique_incoherent", "L'historique de cet élève est incohérent : rien n'a été modifié. Ouvrir Paramètres, puis Assistance et diagnostic."); };
+  /* Champs qu'aucune règle ne peut changer après la création. Changer la classe d'une inscription libérerait son numéro. */
+  const IMMUABLES = ["id", "cree_le"], IMMUABLES_INSCRIPTION = [...IMMUABLES, "numero", "classe_id", "eleve_id"];
+  function proteger(n, l, v) { for (const c of n === "inscription" ? IMMUABLES_INSCRIPTION : IMMUABLES) if (Object.hasOwn(v, c) && v[c] !== l[c]) throw new Error(c === "numero" ? "Le numéro interne d'un élève ne peut pas être modifié." : "Cette information ne peut pas être modifiée."); }
+  /* Second contrôle, juste avant l'écriture : les inscriptions existantes sont intactes, les nouvelles ont un numéro jamais utilisé. */
+  const releverNumeros = t => new Map(t.inscription.map(i => [i.id, [i.classe_id, i.eleve_id, i.numero]]));
+  function verifierNumeros(avant, t) {
+    const apres = new Map(t.inscription.map(i => [i.id, i])), maxi = {}; for (const [c, , n] of avant.values()) maxi[c] = Math.max(maxi[c] || 0, n);
+    for (const [i, [c, e, n]] of avant) { const x = apres.get(i); if (!x || x.classe_id !== c || x.eleve_id !== e || x.numero !== n) throw new Error("Le numéro interne d'un élève ne peut pas être modifié."); }
+    for (const x of t.inscription) if (!avant.has(x.id) && !(x.numero > (maxi[x.classe_id] || 0))) throw new Error("Ce numéro interne a déjà été attribué.");
+  }
+
   /* ---------- Lot de modifications : rien n'est écrit tant que tout n'est pas valide ---------- */
   class Lot {
     constructor(t) { this.t = t; this.changes = new Map(); this.retires = []; }
     lire(n, i) { const l = this.t[n].find(x => x.id === i); if (!l) throw new Error("Élément introuvable."); return l; }
-    ajouter(n, o) { const l = base(o); this.t[n].push(l); this.changes.set(l.id, [n, l]); return l; }
+    ajouter(n, o) {
+      /* Le numéro d'une inscription est toujours attribué ici, jamais choisi. */
+      if (n === "inscription") { if (Object.hasOwn(o, "numero")) throw new Error("Le numéro interne est attribué par l'application."); o = { ...o, numero: numeroSuivant(this.t, o.classe_id) }; }
+      const l = base(o); this.t[n].push(l); this.changes.set(l.id, [n, l]); return l; }
     modifier(n, i, v) {
-      const l = this.lire(n, i); if (Object.keys(v).every(c => pareil(l[c], v[c]))) return false;
+      const l = this.lire(n, i); proteger(n, l, v); if (Object.keys(v).every(c => pareil(l[c], v[c]))) return false;
       Object.assign(l, v, { revision: l.revision + 1, modifie_le: maintenant() }); this.changes.set(i, [n, l]); return true;
     }
-    retirer(n, i) { this.t[n] = this.t[n].filter(x => x.id !== i); this.changes.delete(i); this.retires.push([n, i]); }
+    /* Compte une révision même si la valeur est identique : une nouvelle observation peut donner le même résultat. */
+    reviser(n, i, v) { const l = this.lire(n, i); proteger(n, l, v); Object.assign(l, v, { revision: l.revision + 1, modifie_le: maintenant() }); this.changes.set(i, [n, l]); return l.revision; }
+    retirer(n, i) { if (n === "inscription") throw new Error("Une inscription ne peut pas être supprimée."); this.t[n] = this.t[n].filter(x => x.id !== i); this.changes.delete(i); this.retires.push([n, i]); }
   }
   const suivant = l => l.reduce((m, x) => Math.max(m, x.ordre), 0) + 1;
+  /* Numéro interne fixe. Aucune inscription n'est jamais supprimée : un numéro n'est donc jamais réattribué. */
+  const numeroSuivant = (t, classe_id) => t.inscription.reduce((m, x) => x.classe_id === classe_id ? Math.max(m, x.numero) : m, 0) + 1;
   const vivants = l => l.filter(x => !x.archive_le);
   const inscrits = (t, classe_id, jour) => t.inscription.filter(i => i.classe_id === classe_id && i.statut === "active" && !i.archive_le && (!i.date_entree || i.date_entree <= jour) && (!i.date_sortie || i.date_sortie >= jour)).sort((a, b) => a.ordre - b.ordre);
   const parties = (t, chapitre_id) => vivants(t.partie).filter(p => p.chapitre_id === chapitre_id).sort((a, b) => a.ordre - b.ordre);
@@ -219,6 +269,9 @@ const Metier = (() => {
   const SANS_RETARD = { retard_min: null, heure_arrivee_connue: null, motif: null, arrivee_constatee: false };
   const appelDe = (l, seance_id, inscription_id) => { const a = l.t.appel.find(x => x.seance_id === seance_id && x.inscription_id === inscription_id); if (!a) throw new Error("Élève absent de la liste d'appel."); return a; };
 
+  const CONFIGURABLES = ["profil_enseignant", "annee_scolaire", "periode", "niveau", "matiere", "classe", "creneau", "chapitre", "eleve", "inscription"];
+  const observationDe = (t, seance_id, partie_id, cle, inscription_id) => { const a = t.activite.find(x => x.seance_id === seance_id && x.partie_id === partie_id && x.cle === cle); return { a, o: a && t.observation.find(x => x.activite_id === a.id && x.inscription_id === inscription_id) }; };
+
   /* ---------- Gestes ---------- */
   const gestes = {
     ouvrirSeance(l, { classe_id, matiere_id, creneau_id = null, jour }) {
@@ -249,17 +302,25 @@ const Metier = (() => {
       seanceOuverte(l, seance_id); const a = appelDe(l, seance_id, inscription_id), d = l.t.correction_appel.filter(c => c.appel_id === a.id).sort((x, y) => y.rang - x.rang)[0];
       if (!d) throw new Error("Aucune modification à annuler."); return changerAppel(l, a, d.avant, "annulation");
     },
-    observer(l, { seance_id, partie_id, cle, inscription_id, resultat }) {
-      if (!estResultat(resultat)) throw new Error("Résultat inconnu."); seanceOuverte(l, seance_id);
-      const p = appelDe(l, seance_id, inscription_id); let a = l.t.activite.find(x => x.seance_id === seance_id && x.partie_id === partie_id && x.cle === cle);
-      const o = a && l.t.observation.find(x => x.activite_id === a.id && x.inscription_id === inscription_id);
-      if (o ? o.resultat === resultat : resultat === null) return false;
-      if (resultat !== null && p.statut === "absent" && !p.arrivee_constatee) throw new Error("Élève absent : toucher d'abord « Arrivé ».");
+    /* Autre valeur : nouvelle observation. Même valeur : ignorée, sauf demande explicite (nouvelle).
+       depuis = révision affichée au moment de l'appui : un double appui ne compte qu'une fois. Renvoie la révision écrite. */
+    observer(l, { seance_id, partie_id, cle, inscription_id, resultat, nouvelle = false, depuis = null }) {
+      if (!RESULTATS.includes(resultat)) throw new Error("Résultat inconnu."); seanceOuverte(l, seance_id);
+      const p = appelDe(l, seance_id, inscription_id); let { a, o } = observationDe(l.t, seance_id, partie_id, cle, inscription_id);
+      if (o && parcours(o, l.t.observation_revision.filter(r => r.observation_id === o.id)).erreur) refuserHistorique();
+      if (nouvelle ? (o ? o.revision : 0) !== depuis : o && o.resultat === resultat) return false;
+      if (p.statut === "absent" && !p.arrivee_constatee) throw new Error("Élève absent : toucher d'abord « Arrivé ».");
       if (!a) { const m = modeles(l.t, versionCourante(l.t, partie_id).id).find(x => x.cle === cle); if (!m) throw new Error("Activité introuvable."); a = l.ajouter("activite", { partie_id, seance_id, activite_modele_id: m.id, cle, type: m.type, titre: m.titre, ordre: m.ordre }); }
-      const m = maintenant(); let i;
-      if (o) { i = o.id; l.ajouter("observation_revision", { observation_id: i, ancienne_valeur: o.resultat, nouvelle_valeur: resultat }); l.modifier("observation", i, { resultat }); }
-      else { i = l.ajouter("observation", { activite_id: a.id, inscription_id, resultat, observe_le: m, origine: "saisie" }).id; l.ajouter("observation_revision", { observation_id: i, ancienne_valeur: null, nouvelle_valeur: resultat }); }
-      return true;
+      const avant = o ? o.resultat : null; if (o) l.reviser("observation", o.id, { resultat }); else o = l.ajouter("observation", { activite_id: a.id, inscription_id, resultat, observe_le: maintenant(), origine: "saisie" });
+      l.ajouter("observation_revision", { observation_id: o.id, ancienne_valeur: avant, nouvelle_valeur: resultat, nature: "observation", rang: o.revision, annule_id: null }); return o.revision;
+    },
+    /* Retire la dernière observation valide et rend la précédente. Rien n'est effacé : une ligne « retrait » ou « annulation » s'ajoute. */
+    retirerObservation(l, { seance_id, partie_id, cle, inscription_id, nature, depuis }) {
+      if (!["retrait", "annulation"].includes(nature)) throw new Error("Nature inconnue."); seanceOuverte(l, seance_id);
+      const { o } = observationDe(l.t, seance_id, partie_id, cle, inscription_id); if (!o) return false;
+      const h = parcours(o, l.t.observation_revision.filter(r => r.observation_id === o.id)); if (h.erreur) refuserHistorique(); if (o.revision !== depuis || o.resultat === null) return false;
+      const cible = h.valides.at(-1), avant = o.resultat, resultat = !cible ? null : h.valides.length > 1 ? h.valides.at(-2).nouvelle_valeur : h.base;
+      l.reviser("observation", o.id, { resultat }); l.ajouter("observation_revision", { observation_id: o.id, ancienne_valeur: avant, nouvelle_valeur: resultat, nature, rang: o.revision, annule_id: cible ? cible.id : null }); return { resultat };
     },
     contexte(l, { seance_id, partie_id, cle }) { l.lire("partie", partie_id); return l.modifier("seance", seance_id, { partie_id, cle_activite: cle }); },
     cloturer(l, { seance_id }) { seanceOuverte(l, seance_id); return l.modifier("seance", seance_id, { statut: "cloturee", cloturee_le: maintenant() }); },
@@ -273,6 +334,7 @@ const Metier = (() => {
     },
     /* ----- Configuration : les libellés changent, jamais les identifiants ----- */
     configurer(l, { table, id: i, valeurs }) {
+      if (!CONFIGURABLES.includes(table)) throw new Error("Cette règle ne concerne que la configuration.");
       if (i) { l.modifier(table, i, valeurs); return i; } const o = { ...valeurs };
       if (["niveau", "matiere"].includes(table)) { o.code = "p-" + id().slice(0, 13); o.actif = true; }
       if (["niveau", "matiere", "periode"].includes(table)) o.ordre = suivant(l.t[table]);
@@ -280,6 +342,7 @@ const Metier = (() => {
       return l.ajouter(table, o).id;
     },
     archiver(l, { table, id: i, oui }) {
+      if (![...CONFIGURABLES, "partie"].includes(table)) throw new Error("Cette règle ne concerne que la configuration.");
       if (oui && table === "partie" && parties(l.t, l.lire("partie", i).chapitre_id).length < 2) throw new Error("Un chapitre garde au moins une partie.");
       if (oui && table === "periode" && l.t.profil_enseignant[0].periode_id === i) throw new Error("Choisir d'abord une autre période en cours dans le profil.");
       return l.modifier(table, i, { archive_le: oui ? maintenant() : null });
@@ -350,7 +413,9 @@ const Metier = (() => {
       for (const x of t.activite) Object.assign(x, { activite_modele_id: modeles(t, versionCourante(t, x.partie_id).id).find(m => m.cle === "introduction").id, cle: "introduction" });
       /* Liste d'appel de l'époque, à vérifier : aucune présence supposée. */
       for (const s of t.seance) for (const i of t.inscription) if (i.classe_id === s.classe_id && (i.statut === "active" || t.observation.some(o => o.inscription_id === i.id))) l.ajouter("appel", { seance_id: s.id, inscription_id: i.id, statut_initial: null, ...ETAT_VIDE });
-    }
+    },
+    /* Numéro fixe repris de la position actuelle. Anciens changements : conservés tels quels, de nature indéterminée. */
+    4: t => { for (const i of t.inscription) i.numero = i.ordre; for (const r of t.observation_revision) Object.assign(r, { nature: "indeterminee", rang: null, annule_id: null }); }
   };
   function migrer(t, de, vers) { for (let v = de + 1; v <= vers; v++) { if (!MIGRATIONS[v]) throw new Error("Étape de migration absente : " + v); MIGRATIONS[v](t); } return t; }
 
@@ -389,6 +454,7 @@ const Metier = (() => {
     if (typeof texte !== "string" || texte.length > TAILLE_MAX) throw new Error("Fichier trop volumineux.");
     let p, t, origine = null; try { p = JSON.parse(texte); } catch { throw new Error(texte.trim() ? "Fichier illisible ou incomplet." : "Fichier vide : il n'est peut-être pas encore téléchargé sur l'appareil."); }
     const m = p && p.manifeste;
+    if (estObjet(p) && p.format === FORMAT_SECOURS) throw new Error("Ce fichier est un export de secours, pas une sauvegarde. Il ne peut pas être restauré : le conserver en privé et choisir une sauvegarde.");
     if (!estObjet(p) || !estObjet(m) || m.format !== FORMAT || ecart(p, { manifeste: estObjet, contenu: v => typeof v === "string" })) throw new Error("Ce fichier n'est pas une sauvegarde de l'application.");
     if (m.version_format !== 1 && m.version_format !== 2) throw new Error("Format de sauvegarde non reconnu.");
     if (m.mode !== "demo") throw new Error("Cette version n'accepte que des données de démonstration.");
@@ -407,7 +473,8 @@ const Metier = (() => {
   }
   /* L'espace contient-il encore exactement ce que contient la sauvegarde ? La position d'affichage de la séance ne compte pas. */
   async function memeContenu(paquet, t) {
-    if (!paquet.origine) return await empreinteComplete(paquet.tables) === await empreinteComplete(t);
+    /* À partir du schéma 3, la mise à niveau n'ajoute que des valeurs déterminées : l'empreinte entière suffit. */
+    if (!paquet.origine || paquet.manifeste.version_schema >= 3) return await empreinteComplete(paquet.tables) === await empreinteComplete(t);
     /* Sauvegarde d'un ancien schéma : ses lignes doivent être inchangées, et le reste tel que la migration l'a créé. */
     const o = paquet.origine, anciennes = tablesDe(paquet.manifeste.version_schema).filter(n => n !== "meta"), ignores = ["modifie_le", "revision"];
     for (const n of anciennes) {
@@ -423,6 +490,6 @@ const Metier = (() => {
     if (meme && meme.empreinte && meme.empreinte !== m.empreinte_sha256) throw new Error("Une autre sauvegarde portant le même identifiant, mais un contenu différent, a déjà été restaurée.");
     return meme || (m.version_format === 1 ? espaces.find(e => e.empreinte === m.empreinte_sha256) : undefined) || null;
   }
-  return { TABLES, tablesDe, CONFIG, RESULTATS, PRESENCES, PROGRESSIONS, JOURS, INTRO, JEUX, TAILLE_MAX, Lot, gestes, id, maintenant, dateLocale, jourSemaine, vivants, inscrits, parties, chapitres, versionCourante, modeles, idees, aRegulariser, statutProgression,
-    jeu, anomalies, migrer, codeResultats, empreinteComplete, codeComplet, sceller, creerPaquet, lirePaquet, memeContenu, dejaRestauree };
+  return { TABLES, tablesDe, CONFIG, RESULTATS, PRESENCES, PROGRESSIONS, JOURS, INTRO, JEUX, TAILLE_MAX, Lot, gestes, id, maintenant, dateLocale, jourSemaine, vivants, parcours, FORMAT_SECOURS, estDate, erreurCodee, releverNumeros, verifierNumeros, observationDe, inscrits, parties, chapitres, versionCourante, modeles, idees, aRegulariser, statutProgression,
+    jeu, anomalies, migrer, codeResultats, empreinteComplete, codeComplet, sceller, creerPaquet, lirePaquet, sha256, memeContenu, dejaRestauree };
 })();
