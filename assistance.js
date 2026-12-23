@@ -7,7 +7,7 @@ const Assistance = (() => {
   /* Seules ces valeurs peuvent entrer dans le journal. Tout le reste devient « autre ». */
   const OPERATIONS = [...Object.keys(M.gestes), "affichage", "seance", "sauvegarde", "restauration", "espace", "fichier", "autocontrole", "codes", "essai", "rapport", "export_secours", "controle", "demarrage", "service", "page"];
   const PHASES = ["action", "affichage"], TYPES = ["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "QuotaExceededError", "InvalidStateError", "UnknownError", "AbortError", "NotFoundError", "DataError", "ConstraintError", "VersionError", "TransactionInactiveError", "NotReadableError", "NotAllowedError", "SecurityError", "TimeoutError"];
-  const CODES = ["aucun", "base_bloquee", "base_plus_recente", "anomalie_avant_migration", "anomalie_apres_migration", "base_absente", "historique_incoherent"], SOURCES = ["aucune", ...Object.keys(V.fichiers), "sw.js", "version.js"];
+  const CODES = ["aucun", "base_bloquee", "base_plus_recente", "anomalie_avant_migration", "anomalie_apres_migration", "base_absente", "historique_incoherent", "historique_appel_incoherent", "historique_progression_incoherent"], SOURCES = ["aucune", ...Object.keys(V.fichiers), "sw.js", "version.js"];
   const parmi = (l, v, defaut) => l.includes(v) ? v : defaut;
 
   function ligneJournal(operation, phase, e, source, ligne) {

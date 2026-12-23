@@ -6,9 +6,9 @@
 <div class="app">
 <aside><strong class="marque">Pilotage pédagogique</strong><nav id="cote" aria-label="Espaces"></nav></aside>
 <div class="corps">
-<header><strong>Pilotage pédagogique</strong><span id="version">Démo</span></header>
+<header><strong>Pilotage pédagogique</strong><span id="version">Démo</span><div id="essai" role="status" hidden><strong>ESSAI — vos espaces sont intacts</strong><button id="essaiFin">Terminer l'essai</button></div></header>
 <main>
-<section id="blocage" class="carte" hidden><h1>Les données ne peuvent pas être ouvertes</h1><p id="blocageTexte"></p><p>Ouvrez l'application dans Chrome, hors navigation privée. N'effacez pas les données de Chrome et ne désinstallez pas l'application.</p><div id="blocageEspaces"></div></section>
+<section id="blocage" class="carte" hidden><h1 id="blocageTitre">Les données ne peuvent pas être ouvertes</h1><p id="blocageTexte"></p><p id="blocageConseil">Ouvrez l'application dans Chrome, hors navigation privée. N'effacez pas les données de Chrome et ne désinstallez pas l'application.</p><div id="blocageEspaces"></div></section>
 <section id="maj" class="carte maj" hidden><h2>Mise à jour disponible</h2><p>Vos données restent en place. Faites d'abord une sauvegarde de chaque espace utile.</p><button id="activer" class="principal">Mettre à jour</button></section>
 <div id="ecran"></div>
 </main></div></div>

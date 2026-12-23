@@ -130,6 +130,40 @@ const Metier = (() => {
     return { depart, base, anciennes, nouvelles, valides, erreur: !!erreur };
   }
 
+  /* Règles communes : chaque ligne respecte le schéma, est rattachée au bon élément et n'apparaît qu'une fois ; les rangs se suivent. */
+  function lignesSaines(table, element, tableLignes, lien, lignes) {
+    const regles = champsDe(tableLignes, 4);
+    if (ecart(element, champsDe(table, 4)) || lignes.some(r => ecart(r, regles) || r[lien] !== element.id) || new Set(lignes.map(r => r.id)).size !== lignes.length) return null;
+    const l = [...lignes].sort((a, b) => a.rang - b.rang); return l.length === element.revision - 1 && l.every((r, k) => r.rang === k + 1) ? l : null;
+  }
+  /* Un état d'appel se suffit-il ? Durée seulement et toujours pour un retard ; heure et motif seulement pour un retard ; arrivée seulement pour un absent. */
+  const retardCoherent = e => (e.statut === "retard") === (e.retard_min !== null) && (e.statut === "retard" || (e.heure_arrivee_connue === null && e.motif === null));
+  const arriveeCoherente = e => !e.arrivee_constatee || e.statut === "absent";
+  const etatCoherent = e => retardCoherent(e) && arriveeCoherente(e);
+  /* La nature d'une correction doit correspondre au geste qui l'a produite. precedente : correction de rang inférieur, ou undefined. */
+  function transitionCoherente(nature, avant, apres, precedente) {
+    const sansRetard = pareil(apres, { ...ETAT_VIDE, statut: apres.statut });
+    if (nature === "saisie") return apres.statut !== "retard" && sansRetard;
+    if (nature === "arrivee") return avant.statut === "absent" && !avant.arrivee_constatee && pareil(apres, { ...avant, arrivee_constatee: true });
+    if (nature === "regularisation") return ["absent", "retard"].includes(avant.statut) && (apres.statut === "retard" || (apres.statut === "absent" && sansRetard));
+    return nature === "annulation" && !!precedente && pareil(apres, ordonner(precedente.avant));
+  }
+  /* Appel : la suite des corrections doit mener de « à vérifier » à l'état actuel, par des états et des transitions tous cohérents. */
+  function historiqueAppel(a, lignes) {
+    const l = lignesSaines("appel", a, "correction_appel", "appel_id", lignes); if (!l) return { lignes: [], erreur: true }; let etat = ETAT_VIDE;
+    const suite = l.every((c, k) => { const avant = ordonner(c.avant), apres = ordonner(c.apres), ok = pareil(avant, etat) && !pareil(avant, apres) && etatCoherent(avant) && etatCoherent(apres) && transitionCoherente(c.nature, avant, apres, l[k - 1]); etat = apres; return ok; });
+    return { lignes: l, erreur: !suite || !etatCoherent(etatDe(a)) || !pareil(etat, etatDe(a)) || a.statut_initial !== (l.length ? l[0].apres.statut : null) };
+  }
+  /* Progression : même principe. L'état de départ n'est connu que pour une progression commencée par une saisie.
+     t : contenu avec seance, partie et chapitre. Chaque séance citée doit exister et concerner la même classe et la même matière. */
+  const matiereDe = (t, partie_id) => { const p = t.partie.find(x => x.id === partie_id), c = p && t.chapitre.find(x => x.id === p.chapitre_id); return c ? c.matiere_id : null; };
+  const seanceConcernee = (s, classe_id, matiere_id) => !!s && matiere_id !== null && s.classe_id === classe_id && s.matiere_id === matiere_id;
+  function historiqueProgression(p, lignes, t) {
+    const l = lignesSaines("progression_classe", p, "evenement_progression", "progression_id", lignes); if (!l) return { lignes: [], erreur: true };
+    const matiere_id = matiereDe(t, p.partie_id), suite = l.every((e, k) => e.statut_avant !== e.statut_apres && (k ? e.statut_avant === l[k - 1].statut_apres : p.origine === "initialisation" || e.statut_avant === "non_commence") && (e.seance_id === null || seanceConcernee(t.seance.find(s => s.id === e.seance_id), p.classe_id, matiere_id)));
+    return { lignes: l, erreur: !suite || (l.length ? l.at(-1).statut_apres !== p.statut : p.origine === "saisie" && p.statut !== "non_commence") };
+  }
+
   /* Contrôle d'un contenu. complet = toute la base ; sinon seules les tables chargées sont contrôlées. */
   function anomalies(t, schema, complet = true) {
     const pb = [], attendues = tablesDe(schema);
@@ -174,8 +208,8 @@ const Metier = (() => {
       for (const a of t.appel || []) {
         const s = lire("seance", a.seance_id), i = lire("inscription", a.inscription_id);
         if (s && i && s.classe_id !== i.classe_id) pb.push("Appel d'un élève d'une autre classe");
-        if ((a.statut === "retard") !== (a.retard_min !== null) || (a.statut !== "retard" && (a.heure_arrivee_connue || a.motif))) pb.push("Retard incohérent");
-        if (a.arrivee_constatee && a.statut !== "absent") pb.push("Arrivée incohérente");
+        if (!retardCoherent(a)) pb.push("Retard incohérent");
+        if (!arriveeCoherente(a)) pb.push("Arrivée incohérente");
       }
       for (const m of t.activite_modele || []) if (m.cle.split(":")[0] !== (m.type === "idee_generale" ? "idee" : m.type)) pb.push("Activité incohérente");
       for (const a of t.activite || []) {
@@ -186,26 +220,22 @@ const Metier = (() => {
         const appels = new Set(t.appel.map(a => a.seance_id + a.inscription_id)), ca = new Map(t.appel.map(a => [a.id, []])), ep = new Map(t.progression_classe.map(p => [p.id, []]));
         for (const o of t.observation) if (!appels.has(lire("activite", o.activite_id).seance_id + o.inscription_id)) pb.push("Observation sans élève dans l'appel");
         for (const c of t.correction_appel) ca.get(c.appel_id).push(c); for (const e of t.evenement_progression) ep.get(e.progression_id).push(e);
-        for (const a of t.appel) {
-          const l = ca.get(a.id).sort((x, y) => x.rang - y.rang); let etat = ETAT_VIDE;
-          if (l.length !== a.revision - 1 || l.some((c, k) => { const ok = c.rang === k + 1 && pareil(ordonner(c.avant), etat); etat = ordonner(c.apres); return !ok; }) || !pareil(etat, etatDe(a)) || (l.length ? a.statut_initial !== l[0].apres.statut : a.statut_initial !== null)) pb.push("Historique d'appel incohérent");
-        }
-        for (const p of t.progression_classe) {
-          const l = ep.get(p.id).sort((x, y) => x.rang - y.rang);
-          if (l.length !== p.revision - 1 || l.some((e, k) => e.rang !== k + 1 || (k && e.statut_avant !== l[k - 1].statut_apres)) || (l.length && l.at(-1).statut_apres !== p.statut)) pb.push("Historique de progression incohérent");
-        }
+        for (const a of t.appel) if (historiqueAppel(a, ca.get(a.id)).erreur) pb.push("Historique d'appel incohérent");
+        for (const p of t.progression_classe) if (historiqueProgression(p, ep.get(p.id), t).erreur) pb.push("Historique de progression incohérent");
         for (const p of t.partie) if (!t.preparation.some(x => x.partie_id === p.id)) pb.push("Partie sans préparation");
         for (const p of t.preparation) if (!t.preparation_version.some(v => v.preparation_id === p.id)) pb.push("Préparation sans version");
       }
     }
     return pb;
   }
+  const ligneValide = (table, ligne) => !ecart(ligne, champsDe(table, 4));
   const ordonner = e => Object.fromEntries(Object.keys(ETAT).map(c => [c, e[c]])), etatDe = ordonner;
   const ETAT_VIDE = { statut: "a_verifier", retard_min: null, heure_arrivee_connue: null, motif: null, arrivee_constatee: false };
 
   /* Erreur portant un code technique court, seul repris dans le journal. */
   const erreurCodee = (code, texte) => Object.assign(new Error(texte), { code_technique: code });
   const refuserHistorique = () => { throw erreurCodee("historique_incoherent", "L'historique de cet élève est incohérent : rien n'a été modifié. Ouvrir Paramètres, puis Assistance et diagnostic."); };
+  const RENVOI = " Ouvrir Paramètres, puis Assistance et diagnostic.";
   /* Champs qu'aucune règle ne peut changer après la création. Changer la classe d'une inscription libérerait son numéro. */
   const IMMUABLES = ["id", "cree_le"], IMMUABLES_INSCRIPTION = [...IMMUABLES, "numero", "classe_id", "eleve_id"];
   function proteger(n, l, v) { for (const c of n === "inscription" ? IMMUABLES_INSCRIPTION : IMMUABLES) if (Object.hasOwn(v, c) && v[c] !== l[c]) throw new Error(c === "numero" ? "Le numéro interne d'un élève ne peut pas être modifié." : "Cette information ne peut pas être modifiée."); }
@@ -268,6 +298,20 @@ const Metier = (() => {
   }
   const SANS_RETARD = { retard_min: null, heure_arrivee_connue: null, motif: null, arrivee_constatee: false };
   const appelDe = (l, seance_id, inscription_id) => { const a = l.t.appel.find(x => x.seance_id === seance_id && x.inscription_id === inscription_id); if (!a) throw new Error("Élève absent de la liste d'appel."); return a; };
+  /* Une ligne n'est rattachée que si son inscription existe et appartient à la classe de la séance. t : contenu avec inscription et seance. */
+  const rattacheeALaClasse = (t, inscription_id, seance_id) => { const s = t.seance.find(x => x.id === seance_id); return !!s && t.inscription.some(i => i.id === inscription_id && i.classe_id === s.classe_id); };
+  /* Une ligne d'appel sûre est rattachée et son historique est cohérent. Même règle pour les gestes et pour l'affichage. */
+  const appelSur = (t, a) => rattacheeALaClasse(t, a.inscription_id, a.seance_id) && !historiqueAppel(a, t.correction_appel.filter(c => c.appel_id === a.id)).erreur;
+  /* À utiliser avant toute modification de l'appel. */
+  const appelEnErreur = (l, a) => !appelSur(l.t, a);
+  /* Progression d'une partie dans une classe. erreur : historique incohérent, ou ligne non rattachable qui pourrait être celle-ci.
+     t : contenu avec classe, partie, chapitre, progression_classe, evenement_progression et les séances citées. */
+  function progressionDe(t, classe_id, partie_id) {
+    const p = t.progression_classe.find(x => x.classe_id === classe_id && x.partie_id === partie_id); if (p) return { p, erreur: historiqueProgression(p, t.evenement_progression.filter(e => e.progression_id === p.id), t).erreur };
+    const connue = x => t.classe.some(c => c.id === x.classe_id), situee = x => t.partie.some(y => y.id === x.partie_id);
+    return { p: undefined, erreur: t.progression_classe.some(x => !(connue(x) && situee(x)) && (x.classe_id === classe_id || !connue(x)) && (x.partie_id === partie_id || !situee(x))) };
+  }
+  const appelModifiable = (l, seance_id, inscription_id) => { const a = appelDe(l, seance_id, inscription_id); if (appelEnErreur(l, a)) throw erreurCodee("historique_appel_incoherent", "L'historique d'appel de cet élève est incohérent : rien n'a été modifié." + RENVOI); return a; };
 
   const CONFIGURABLES = ["profil_enseignant", "annee_scolaire", "periode", "niveau", "matiere", "classe", "creneau", "chapitre", "eleve", "inscription"];
   const observationDe = (t, seance_id, partie_id, cle, inscription_id) => { const a = t.activite.find(x => x.seance_id === seance_id && x.partie_id === partie_id && x.cle === cle); return { a, o: a && t.observation.find(x => x.activite_id === a.id && x.inscription_id === inscription_id) }; };
@@ -278,36 +322,48 @@ const Metier = (() => {
       const c = creneau_id && l.lire("creneau", creneau_id), classe = l.lire("classe", classe_id); if (classe.archive_le) throw new Error("Classe archivée.");
       const existe = l.t.seance.find(s => s.date_locale === jour && (creneau_id ? s.creneau_id === creneau_id : !s.creneau_id && s.classe_id === classe_id && s.matiere_id === matiere_id && s.statut === "en_cours"));
       if (existe) return existe.id;
-      /* Contexte proposé : première partie en cours ou à reprendre de la classe, sinon la première partie. */
-      const possibles = chapitres(l.t, classe.niveau_id, matiere_id).flatMap(x => parties(l.t, x.id)), p = possibles.find(x => ["en_cours", "a_reprendre"].includes(statutProgression(l.t, classe_id, x.id))) || possibles[0];
+      /* Contexte proposé : première partie en cours ou à reprendre de la classe, sinon la première partie. Une progression incohérente n'est pas utilisée. */
+      const possibles = chapitres(l.t, classe.niveau_id, matiere_id).flatMap(x => parties(l.t, x.id)), p = possibles.find(x => { const e = progressionDe(l.t, classe_id, x.id); return !e.erreur && !!e.p && ["en_cours", "a_reprendre"].includes(e.p.statut); }) || possibles[0];
       const s = l.ajouter("seance", { classe_id, matiere_id, creneau_id, date_locale: jour, debut_prevu: c ? c.debut : null, fin_prevue: c ? c.fin : null, ouverte_le: maintenant(), cloturee_le: null, statut: "en_cours", partie_id: p ? p.id : null, cle_activite: "introduction" });
       gestes.completerAppel(l, { seance_id: s.id }); return s.id;
     },
     /* La liste d'appel est figée dans la séance ; seuls de nouveaux inscrits peuvent s'y ajouter. */
     completerAppel(l, { seance_id }) {
-      const s = seanceOuverte(l, seance_id), deja = new Set(l.t.appel.filter(a => a.seance_id === s.id).map(a => a.inscription_id));
+      const s = seanceOuverte(l, seance_id);
+      /* Une ligne d'appel qu'on ne peut rattacher à aucun élève de la classe : impossible de savoir qui manque à la liste. */
+      if (l.t.appel.some(a => a.seance_id === s.id && !rattacheeALaClasse(l.t, a.inscription_id, s.id))) throw erreurCodee("historique_appel_incoherent", "Une ligne de cet appel n'est rattachée à aucun élève de la classe : la liste n'a pas été complétée." + RENVOI);
+      const deja = new Set(l.t.appel.filter(a => a.seance_id === s.id).map(a => a.inscription_id));
       const n = inscrits(l.t, s.classe_id, s.date_locale).filter(i => !deja.has(i.id)); for (const i of n) l.ajouter("appel", { seance_id: s.id, inscription_id: i.id, statut_initial: null, ...ETAT_VIDE }); return n.length;
     },
-    pointer(l, { seance_id, inscription_id, statut }) { seanceOuverte(l, seance_id); if (!["present", "absent", "a_verifier"].includes(statut)) throw new Error("Statut d'appel inconnu."); return changerAppel(l, appelDe(l, seance_id, inscription_id), { statut, ...SANS_RETARD }, "saisie"); },
-    tousPresents(l, { seance_id }) { seanceOuverte(l, seance_id); return l.t.appel.filter(a => a.seance_id === seance_id && a.statut === "a_verifier").filter(a => changerAppel(l, a, { statut: "present" }, "saisie")).length; },
-    constaterArrivee(l, { seance_id, inscription_id }) { seanceOuverte(l, seance_id); const a = appelDe(l, seance_id, inscription_id); if (a.statut !== "absent") throw new Error("Cet élève n'est pas noté absent."); return changerAppel(l, a, { arrivee_constatee: true }, "arrivee"); },
+    pointer(l, { seance_id, inscription_id, statut }) { seanceOuverte(l, seance_id); if (!["present", "absent", "a_verifier"].includes(statut)) throw new Error("Statut d'appel inconnu."); return changerAppel(l, appelModifiable(l, seance_id, inscription_id), { statut, ...SANS_RETARD }, "saisie"); },
+    /* Tous les élèves concernés sont contrôlés avant la première modification : tout ou rien. */
+    tousPresents(l, { seance_id }) {
+      seanceOuverte(l, seance_id); const concernes = l.t.appel.filter(a => a.seance_id === seance_id && a.statut === "a_verifier");
+      if (concernes.some(a => appelEnErreur(l, a))) throw erreurCodee("historique_appel_incoherent", "L'appel d'un élève à vérifier est incohérent : aucun élève n'a été marqué présent. Les autres élèves peuvent être notés un par un." + RENVOI);
+      return concernes.filter(a => changerAppel(l, a, { statut: "present" }, "saisie")).length;
+    },
+    constaterArrivee(l, { seance_id, inscription_id }) { seanceOuverte(l, seance_id); const a = appelModifiable(l, seance_id, inscription_id); if (a.statut !== "absent") throw new Error("Cet élève n'est pas noté absent."); return changerAppel(l, a, { arrivee_constatee: true }, "arrivee"); },
     /* minutes = null : absence confirmée. L'heure d'arrivée n'est jamais déduite. */
     regulariser(l, { seance_id, inscription_id, minutes, heure = null, motif = null }) {
-      seanceOuverte(l, seance_id); const a = appelDe(l, seance_id, inscription_id);
+      seanceOuverte(l, seance_id); const a = appelModifiable(l, seance_id, inscription_id);
+      if (!["absent", "retard"].includes(a.statut)) throw new Error("Cet élève n'est noté ni absent ni en retard.");
       if (minutes === null) return changerAppel(l, a, { statut: "absent", ...SANS_RETARD }, "regularisation");
       if (!estMinutes(minutes)) throw new Error("Durée attendue : de 1 à 240 minutes."); if (heure !== null && !estHeure(heure)) throw new Error("Heure d'arrivée invalide.");
       return changerAppel(l, a, { statut: "retard", retard_min: minutes, heure_arrivee_connue: heure, motif, arrivee_constatee: false }, "regularisation");
     },
     annulerAppel(l, { seance_id, inscription_id }) {
-      seanceOuverte(l, seance_id); const a = appelDe(l, seance_id, inscription_id), d = l.t.correction_appel.filter(c => c.appel_id === a.id).sort((x, y) => y.rang - x.rang)[0];
+      seanceOuverte(l, seance_id); const a = appelModifiable(l, seance_id, inscription_id), d = l.t.correction_appel.filter(c => c.appel_id === a.id).sort((x, y) => y.rang - x.rang)[0];
       if (!d) throw new Error("Aucune modification à annuler."); return changerAppel(l, a, d.avant, "annulation");
     },
     /* Autre valeur : nouvelle observation. Même valeur : ignorée, sauf demande explicite (nouvelle).
        depuis = révision affichée au moment de l'appui : un double appui ne compte qu'une fois. Renvoie la révision écrite. */
     observer(l, { seance_id, partie_id, cle, inscription_id, resultat, nouvelle = false, depuis = null }) {
       if (!RESULTATS.includes(resultat)) throw new Error("Résultat inconnu."); seanceOuverte(l, seance_id);
-      const p = appelDe(l, seance_id, inscription_id); let { a, o } = observationDe(l.t, seance_id, partie_id, cle, inscription_id);
+      /* L'observation dépend de l'appel de cet élève : il est contrôlé, même s'il n'est pas modifié. */
+      const p = appelModifiable(l, seance_id, inscription_id); let { a, o } = observationDe(l.t, seance_id, partie_id, cle, inscription_id);
       if (o && parcours(o, l.t.observation_revision.filter(r => r.observation_id === o.id)).erreur) refuserHistorique();
+      /* Une observation de cette activité qu'on ne peut rattacher à aucun élève pourrait être la sienne : ne pas en créer une seconde. */
+      if (a && !o && l.t.observation.some(x => x.activite_id === a.id && !rattacheeALaClasse(l.t, x.inscription_id, seance_id))) refuserHistorique();
       if (nouvelle ? (o ? o.revision : 0) !== depuis : o && o.resultat === resultat) return false;
       if (p.statut === "absent" && !p.arrivee_constatee) throw new Error("Élève absent : toucher d'abord « Arrivé ».");
       if (!a) { const m = modeles(l.t, versionCourante(l.t, partie_id).id).find(x => x.cle === cle); if (!m) throw new Error("Activité introuvable."); a = l.ajouter("activite", { partie_id, seance_id, activite_modele_id: m.id, cle, type: m.type, titre: m.titre, ordre: m.ordre }); }
@@ -316,7 +372,7 @@ const Metier = (() => {
     },
     /* Retire la dernière observation valide et rend la précédente. Rien n'est effacé : une ligne « retrait » ou « annulation » s'ajoute. */
     retirerObservation(l, { seance_id, partie_id, cle, inscription_id, nature, depuis }) {
-      if (!["retrait", "annulation"].includes(nature)) throw new Error("Nature inconnue."); seanceOuverte(l, seance_id);
+      if (!["retrait", "annulation"].includes(nature)) throw new Error("Nature inconnue."); seanceOuverte(l, seance_id); appelModifiable(l, seance_id, inscription_id);
       const { o } = observationDe(l.t, seance_id, partie_id, cle, inscription_id); if (!o) return false;
       const h = parcours(o, l.t.observation_revision.filter(r => r.observation_id === o.id)); if (h.erreur) refuserHistorique(); if (o.revision !== depuis || o.resultat === null) return false;
       const cible = h.valides.at(-1), avant = o.resultat, resultat = !cible ? null : h.valides.length > 1 ? h.valides.at(-2).nouvelle_valeur : h.base;
@@ -328,7 +384,8 @@ const Metier = (() => {
     progresser(l, { classe_id, partie_id, statut, seance_id = null }) {
       if (!estProgression(statut)) throw new Error("Statut inconnu.");
       /* Depuis une séance, elle doit être ouverte. Depuis Mes classes, aucune séance n'est concernée. */
-      if (seance_id) seanceOuverte(l, seance_id); let p = l.t.progression_classe.find(x => x.classe_id === classe_id && x.partie_id === partie_id); const avant = p ? p.statut : "non_commence";
+      if (seance_id && !seanceConcernee(seanceOuverte(l, seance_id), classe_id, matiereDe(l.t, partie_id))) throw new Error("Cette séance concerne une autre classe ou une autre matière : la progression n'a pas été modifiée."); const etat = progressionDe(l.t, classe_id, partie_id); let p = etat.p; const avant = p ? p.statut : "non_commence";
+      if (etat.erreur) throw erreurCodee("historique_progression_incoherent", "L'historique de cette progression est incohérent : rien n'a été modifié." + RENVOI);
       if (avant === statut) return false; if (!p) p = l.ajouter("progression_classe", { classe_id, partie_id, statut: "non_commence", origine: "saisie" });
       l.ajouter("evenement_progression", { progression_id: p.id, seance_id, rang: p.revision, statut_avant: avant, statut_apres: statut }); return l.modifier("progression_classe", p.id, { statut });
     },
@@ -432,7 +489,7 @@ const Metier = (() => {
   /* Empreinte SHA-256 entière de toutes les données, sauf la position d'affichage mémorisée dans la séance.
      C'est elle qui sert aux comparaisons faites par l'application. */
   async function empreinteComplete(t) {
-    const net = (n, x) => { const o = Object.fromEntries(Object.keys(x).sort().map(c => [c, c === "avant" || c === "apres" ? ordonner(x[c]) : x[c]])); if (n === "seance") for (const c of ["partie_id", "cle_activite", "modifie_le", "revision"]) delete o[c]; return JSON.stringify(o); };
+    const net = (n, x) => { const o = Object.fromEntries(Object.keys(x).sort().map(c => [c, (c === "avant" || c === "apres") && estObjet(x[c]) ? ordonner(x[c]) : x[c]])); if (n === "seance") for (const c of ["partie_id", "cle_activite", "modifie_le", "revision"]) delete o[c]; return JSON.stringify(o); };
     return sha256(TABLES.filter(n => n !== "meta").flatMap(n => t[n].map(x => n + net(n, x))).sort().join("\n"));
   }
   /* Six signes à comparer à l'œil par l'enseignant. Ne jamais l'utiliser pour décider : deux contenus peuvent avoir le même. */
@@ -490,6 +547,6 @@ const Metier = (() => {
     if (meme && meme.empreinte && meme.empreinte !== m.empreinte_sha256) throw new Error("Une autre sauvegarde portant le même identifiant, mais un contenu différent, a déjà été restaurée.");
     return meme || (m.version_format === 1 ? espaces.find(e => e.empreinte === m.empreinte_sha256) : undefined) || null;
   }
-  return { TABLES, tablesDe, CONFIG, RESULTATS, PRESENCES, PROGRESSIONS, JOURS, INTRO, JEUX, TAILLE_MAX, Lot, gestes, id, maintenant, dateLocale, jourSemaine, vivants, parcours, FORMAT_SECOURS, estDate, erreurCodee, releverNumeros, verifierNumeros, observationDe, inscrits, parties, chapitres, versionCourante, modeles, idees, aRegulariser, statutProgression,
+  return { TABLES, tablesDe, CONFIG, RESULTATS, PRESENCES, PROGRESSIONS, JOURS, INTRO, JEUX, TAILLE_MAX, Lot, gestes, id, maintenant, dateLocale, jourSemaine, vivants, parcours, historiqueAppel, historiqueProgression, ligneValide, rattacheeALaClasse, appelSur, progressionDe, FORMAT_SECOURS, estDate, erreurCodee, releverNumeros, verifierNumeros, observationDe, inscrits, parties, chapitres, versionCourante, modeles, idees, aRegulariser, statutProgression,
     jeu, anomalies, migrer, codeResultats, empreinteComplete, codeComplet, sceller, creerPaquet, lirePaquet, sha256, memeContenu, dejaRestauree };
 })();

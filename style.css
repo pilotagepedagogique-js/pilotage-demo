@@ -6,6 +6,8 @@ aside{background:#18374f;color:#fff;padding:22px 14px;position:sticky;top:0;heig
 #cote button{width:100%;margin:2px 0;display:flex;gap:12px;align-items:center;text-align:left;border:0;background:transparent;color:#deebf4}#cote [aria-current]{background:#ffffff1f;color:#fff}
 header{position:sticky;top:0;z-index:2;background:#fff;border-bottom:1px solid var(--ligne);display:flex;justify-content:space-between;align-items:center;gap:8px;padding:calc(10px + env(safe-area-inset-top)) 16px 10px}header strong{visibility:hidden;white-space:nowrap;flex:none}
 header span{font-size:13px;background:#fff0d1;color:#6d430a;border-radius:9px;padding:3px 9px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#essai{display:flex;justify-content:space-between;align-items:center;gap:10px;position:absolute;left:0;right:0;top:100%;padding:8px 14px;background:#ffd98a;color:#4a2d00;font-size:14px;border-bottom:1px solid #b98131}#essai strong{visibility:visible;white-space:normal;flex:1 1 0;min-width:0}#essai button{flex:none;white-space:nowrap;border-color:#4a2d00;background:#fff;color:#4a2d00}
+[data-bloque] #version{white-space:normal;text-align:center}[data-bloque] #bas,[data-bloque] #cote{display:none!important}header:has(#essai:not([hidden]))+main{padding-top:84px}small.erreur{color:var(--rouge)}
 main{max-width:760px;margin:auto;padding:16px 16px 60px}
 #bas{display:none}
 h1{font-size:26px;line-height:1.15;margin:0}h2{font-size:18px;margin:0 0 8px}.section{margin:22px 0 8px}p{margin:6px 0}.titre{margin:4px 0 14px}
@@ -38,3 +40,4 @@ details{margin:0 0 12px}summary{cursor:pointer;min-height:48px;padding:12px 0;fo
 .alerte,.message{bottom:calc(74px + env(safe-area-inset-bottom))}}
 @media(max-width:350px){.choix button{min-width:42px}.grille{gap:7px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+div.note{margin-bottom:12px}

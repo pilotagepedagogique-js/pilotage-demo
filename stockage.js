@@ -86,7 +86,7 @@ const Stockage = (() => {
   function chargerSeance(tx, t, seance_id, f) {
     toutes([[tx.objectStore("seance").get(seance_id), v => t.seance = v ? [v] : []], [tx.objectStore("appel").index("par_seance").getAll(seance_id), v => t.appel = v], [tx.objectStore("activite").index("par_seance").getAll(seance_id), v => t.activite = v]], () => {
       t.observation = []; t.correction_appel = [];
-      toutes([...t.activite.map(a => [tx.objectStore("observation").index("par_activite").getAll(a.id), v => t.observation.push(...v)]), ...t.appel.filter(a => a.revision > 1).map(a => [tx.objectStore("correction_appel").index("par_appel").getAll(a.id), v => t.correction_appel.push(...v)])], () => f && f());
+      toutes([...t.activite.map(a => [tx.objectStore("observation").index("par_activite").getAll(a.id), v => t.observation.push(...v)]), ...t.appel.map(a => [tx.objectStore("correction_appel").index("par_appel").getAll(a.id), v => t.correction_appel.push(...v)])], () => f && f());
     });
   }
   const lireSeance = async (id, seance_id) => transaction(await espace(id), DETAIL, "readonly", (tx, rendre) => { const t = {}; rendre(t); chargerSeance(tx, t, seance_id); });
@@ -96,26 +96,48 @@ const Stockage = (() => {
     const f = Metier.gestes[geste]; if (!f) throw new Error("Geste inconnu.");
     const tables = [...new Set([...Metier.CONFIG, ...DETAIL, "observation_revision", "evenement_progression"])];
     return transaction(await espace(id), tables, "readwrite", (tx, rendre) => {
-      let historique = []; const t = {}, lectures = Metier.CONFIG.map(n => [tx.objectStore(n).getAll(), v => t[n] = v]);
+      let historique = [], evenements = []; const citees = new Set(); const t = {}, lectures = Metier.CONFIG.map(n => [tx.objectStore(n).getAll(), v => t[n] = v]);
+      /* Séances d'autres jours citées par des changements de progression : lues pour contrôler l'historique, jamais modifiées. */
+      const avecCitees = f => { const l = [...new Set(evenements.map(e => e.seance_id))].filter(i => typeof i === "string" && !t.seance.some(s => s.id === i)); toutes(l.map(i => [tx.objectStore("seance").get(i), v => { if (v) { t.seance.push(v); citees.add(v.id); } }]), f); };
       const agir = () => {
-        for (const n of ["seance", "activite", "appel", "correction_appel", "observation"]) t[n] = t[n] || []; t.observation_revision = historique; t.evenement_progression = [];
+        for (const n of ["seance", "activite", "appel", "correction_appel", "observation"]) t[n] = t[n] || []; t.observation_revision = historique; t.evenement_progression = evenements;
         const numeros = Metier.releverNumeros(t), lot = new Metier.Lot(t); rendre(f(lot, args)); Metier.verifierNumeros(numeros, t);
-        const pb = Metier.anomalies(partiel(t), V.schema, false); if (pb.length) throw new Error(pb[0] + ".");
+        const pb = Metier.anomalies(partiel(t, lot, citees), V.schema, false); if (pb.length) throw new Error(pb[0] + ".");
         for (const [n, i] of lot.retires) tx.objectStore(n).delete(i); for (const [n, l] of lot.changes.values()) tx.objectStore(n).put(l);
       };
       toutes(lectures, () => {
         if (["observer", "retirerObservation"].includes(geste)) chargerSeance(tx, t, args.seance_id, () => { const { o } = Metier.observationDe(t, args.seance_id, args.partie_id, args.cle, args.inscription_id); if (!o) return agir(); demande(tx.objectStore("observation_revision").index("par_observation").getAll(o.id), v => { historique = v; agir(); }); });
+        /* Progression : changements déjà enregistrés pour cette partie, et séances qu'ils citent. */
+        else if (geste === "progresser") {
+          const suite = () => { t.seance = t.seance || []; demande(tx.objectStore("evenement_progression").getAll(), l => {
+            const p = t.progression_classe.find(x => x.classe_id === args.classe_id && x.partie_id === args.partie_id); evenements = p ? l.filter(e => e.progression_id === p.id) : []; avecCitees(agir);
+          }); };
+          if (args.seance_id) chargerSeance(tx, t, args.seance_id, suite); else suite();
+        }
         else if (args.seance_id) chargerSeance(tx, t, args.seance_id, agir);
-        else if (geste === "ouvrirSeance") toutes([[tx.objectStore("seance").index("par_date").getAll(args.jour), v => t.seance = v]], agir);
+        /* Ouverture : la partie proposée dépend des progressions de la classe, donc de leur historique. */
+        else if (geste === "ouvrirSeance") toutes([[tx.objectStore("seance").index("par_date").getAll(args.jour), v => t.seance = v], [tx.objectStore("evenement_progression").getAll(), v => evenements = v]], () => { const p = new Set(t.progression_classe.filter(x => x.classe_id === args.classe_id).map(x => x.id)); evenements = evenements.filter(e => p.has(e.progression_id)); avecCitees(agir); });
         else if (geste === "enregistrerPreparation") { const m = Metier.modeles(t, Metier.versionCourante(t, args.partie_id).id); t.activite = []; toutes(m.map(x => [tx.objectStore("activite").index("par_modele").getAll(x.id), v => t.activite.push(...v)]), agir); }
         else agir();
       });
     });
   }
   /* Les tables chargées en partie ne servent pas à juger des liens absents. */
-  function partiel(t) { const { observation_revision, evenement_progression, correction_appel, ...r } = t; if (!r.seance.length) for (const n of ["seance", "activite", "appel", "observation"]) delete r[n]; return r; }
+  /* Une ligne déjà abîmée, ni modifiée ni utilisée par ce geste, ne bloque ni les autres élèves, ni les autres classes : le contrôle d'intégrité la signale.
+     Les lignes utilisées sans être modifiées (l'appel d'un élève observé, par exemple) sont contrôlées par le geste lui-même, dans metier.js. */
+  function partiel(t, lot, citees) {
+    const { observation_revision, evenement_progression, correction_appel, ...r } = t, garder = (n, saine) => { if (r[n]) r[n] = r[n].filter(l => lot.changes.has(l.id) || saine(l)); };
+    const connu = (n, i) => t[n].some(x => x.id === i);
+    garder("seance", l => !citees.has(l.id) || (Metier.ligneValide("seance", l) && connu("classe", l.classe_id) && connu("matiere", l.matiere_id) && (!l.partie_id || connu("partie", l.partie_id)) && (!l.creneau_id || connu("creneau", l.creneau_id))));
+    garder("observation", l => Metier.ligneValide("observation", l) && t.appel.some(a => a.inscription_id === l.inscription_id && Metier.rattacheeALaClasse(t, a.inscription_id, a.seance_id)));
+    garder("progression_classe", l => Metier.ligneValide("progression_classe", l) && connu("classe", l.classe_id) && connu("partie", l.partie_id));
+    garder("appel", l => Metier.appelSur(t, l));
+    if (!r.seance.length) for (const n of ["seance", "activite", "appel", "observation"]) delete r[n]; return r;
+  }
   /* Historique de quelques observations, pour l'affichage du parcours. */
   const lireHistorique = async (id, observations) => transaction(await espace(id), ["observation_revision"], "readonly", (tx, rendre) => { const r = []; rendre(r); for (const o of observations) demande(tx.objectStore("observation_revision").index("par_observation").getAll(o), v => r.push(...v)); });
+
+  const lireEvenements = async id => (await lireTout(await espace(id), ["evenement_progression"])).evenement_progression;
 
   /* ---------- Assistance : lecture seule, sans mise à niveau ---------- */
   /* Ouvre une base dans sa version actuelle. Une base absente n'est pas créée. */
@@ -146,5 +168,5 @@ const Stockage = (() => {
   }
   /* Journal technique : dans le registre, hors des espaces. Les plus anciennes lignes disparaissent au-delà de 50. */
   const noterErreur = async ligne => transaction(await registre(), ["reglage"], "readwrite", tx => { const s = tx.objectStore("reglage"); demande(s.get("journal_technique"), v => s.put({ cle: "journal_technique", valeur: [...(v ? v.valeur : []), ligne].slice(-50) })); });
-  return { reglage, regler, espaces, creerEspace, contenu, lireBase, lireSeance, lireHistorique, lireTelQuel, noterErreur, executer };
+  return { reglage, regler, espaces, creerEspace, contenu, lireBase, lireSeance, lireHistorique, lireEvenements, lireTelQuel, noterErreur, executer };
 })();
