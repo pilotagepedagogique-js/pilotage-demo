@@ -1,48 +1,48 @@
-/* RÈGLES MÉTIER — aucune lecture d'écran ni de base ici. */
+/* RÈGLES MÉTIER — aucune lecture d'écran ni de base ici.
+   Correspondance avec le dossier B2 : activite = activite_seance, observation = observation_ecrite. */
 "use strict";
 const Metier = (() => {
-  const FORMAT = "pilotage-pedagogique/backup_complet", VERSION_FORMAT = 2;
+  const FORMAT = "pilotage-pedagogique/backup_complet", VERSION_FORMAT = 2, TAILLE_MAX = 50000000;
   const RESULTATS = ["+", "±", "−", "NT"];
-  const TABLES = ["meta", "classe", "eleve", "inscription", "chapitre", "partie", "activite", "seance", "observation", "observation_revision"];
-  const LIENS = {
-    inscription: { eleve_id: "eleve", classe_id: "classe" }, partie: { chapitre_id: "chapitre" },
-    activite: { partie_id: "partie", seance_id: "seance" }, seance: { classe_id: "classe" },
-    observation: { activite_id: "activite", inscription_id: "inscription" }, observation_revision: { observation_id: "observation" }
-  };
+  const PRESENCES = { a_verifier: "À vérifier", present: "Présent", absent: "Absent", retard: "Retard" };
+  const PROGRESSIONS = { non_commence: "Non commencé", en_cours: "En cours", termine: "Terminé", a_reprendre: "À reprendre" };
+  const JOURS = ["", "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
+
+  /* ---------- Valeurs élémentaires ---------- */
   const id = () => crypto.randomUUID();
   const maintenant = () => new Date().toISOString();
+  const deux = n => String(n).padStart(2, "0");
+  const dateLocale = (d = new Date()) => d.getFullYear() + "-" + deux(d.getMonth() + 1) + "-" + deux(d.getDate());
+  const jourSemaine = jour => { const [a, m, j] = jour.split("-").map(Number); return new Date(a, m - 1, j).getDay() || 7; };
   const base = o => ({ id: id(), cree_le: maintenant(), modifie_le: maintenant(), revision: 1, archive_le: null, ...o });
-  const dateLocale = (d = new Date()) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
+  const pareil = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-  function jeuFictif() {
-    const t = Object.fromEntries(TABLES.map(n => [n, []]));
-    const classe = base({ nom: "3E-DEMO" }), chapitre = base({ titre: "Chapitre de démonstration" });
-    const seance = base({ classe_id: classe.id, date_locale: dateLocale(), statut: "en_cours" });
-    t.classe.push(classe); t.chapitre.push(chapitre); t.seance.push(seance);
-    for (let i = 1; i <= 6; i++) {
-      const e = base({ nom: "Démo " + String(i).padStart(2, "0"), prenom: "Élève" });
-      t.eleve.push(e); t.inscription.push(base({ eleve_id: e.id, classe_id: classe.id, ordre: i, statut: "active" }));
-    }
-    for (let i = 1; i <= 2; i++) {
-      const p = base({ chapitre_id: chapitre.id, titre: "Partie " + i, ordre: i });
-      t.partie.push(p); t.activite.push(base({ partie_id: p.id, seance_id: seance.id, type: "introduction", titre: "Introduction", ordre: i }));
-    }
-    return t;
-  }
-  function verifierResultat(r) { if (r !== null && !RESULTATS.includes(r)) throw new Error("Résultat inconnu : " + r); }
-
-  /* STRUCTURE ATTENDUE — toute sauvegarde qui s'en écarte est refusée avant la moindre écriture. */
+  /* ---------- Structure attendue : tout écart est refusé avant écriture ---------- */
   const texteEntre = (min, max) => v => typeof v === "string" && v.length >= min && v.length <= max;
   const estUuid = v => typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v);
   const estDate = v => typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v) && !isNaN(Date.parse(v)) && new Date(v).toISOString() === v;
   const estJour = v => typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v) && estDate(v + "T00:00:00.000Z");
+  const estHeure = v => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
   const estEntier = v => Number.isSafeInteger(v) && v >= 1;
+  const estMinutes = v => estEntier(v) && v <= 240;
   const estEmpreinte = v => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
+  const estBooleen = v => typeof v === "boolean";
   const parmi = (...l) => v => l.includes(v);
+  const nul = f => v => v === null || f(v);
   const estObjet = v => v !== null && typeof v === "object" && !Array.isArray(v);
-  const estResultat = v => v === null || RESULTATS.includes(v);
-  const COMMUNS = { id: estUuid, cree_le: estDate, modifie_le: estDate, revision: estEntier, archive_le: v => v === null || estDate(v) };
-  const CHAMPS = {
+  const estResultat = nul(parmi(...RESULTATS));
+  const estPresence = parmi(...Object.keys(PRESENCES)), estProgression = parmi(...Object.keys(PROGRESSIONS));
+  const estCle = v => typeof v === "string" && /^(introduction|problematique|idee:[1-9]\d{0,2})$/.test(v);
+
+  const ETAT = { statut: estPresence, retard_min: nul(estMinutes), heure_arrivee_connue: nul(estHeure), motif: nul(texteEntre(1, 200)), arrivee_constatee: estBooleen };
+  const COMMUNS = { id: estUuid, cree_le: estDate, modifie_le: estDate, revision: estEntier, archive_le: nul(estDate) };
+  const INTRO = ["intro_quoi", "intro_quand", "intro_qui", "intro_ou", "intro_pourquoi"];
+  const TABLES_1 = ["meta", "classe", "eleve", "inscription", "chapitre", "partie", "activite", "seance", "observation", "observation_revision"];
+  const TABLES = [...TABLES_1, "profil_enseignant", "annee_scolaire", "periode", "niveau", "matiere", "creneau", "preparation", "preparation_version", "idee_generale", "activite_modele", "progression_classe", "evenement_progression", "appel", "correction_appel"];
+  const tablesDe = schema => schema >= 3 ? TABLES : TABLES_1;
+  /* Tables légères, lues à chaque écran. Les autres sont lues séance par séance. */
+  const CONFIG = ["profil_enseignant", "annee_scolaire", "periode", "niveau", "matiere", "classe", "eleve", "inscription", "creneau", "chapitre", "partie", "preparation", "preparation_version", "idee_generale", "activite_modele", "progression_classe"];
+  const CHAMPS_1 = {
     classe: { nom: texteEntre(1, 100) }, eleve: { nom: texteEntre(1, 100), prenom: texteEntre(1, 100) },
     inscription: { eleve_id: estUuid, classe_id: estUuid, ordre: estEntier, statut: parmi("active", "inactive") },
     chapitre: { titre: texteEntre(1, 200) }, partie: { chapitre_id: estUuid, titre: texteEntre(1, 200), ordre: estEntier },
@@ -51,8 +51,49 @@ const Metier = (() => {
     observation: { activite_id: estUuid, inscription_id: estUuid, resultat: estResultat, observe_le: estDate },
     observation_revision: { observation_id: estUuid, ancienne_valeur: estResultat, nouvelle_valeur: estResultat }
   };
+  const TYPE_ACTIVITE = parmi("introduction", "problematique", "idee_generale");
+  const CHAMPS = {
+    ...CHAMPS_1,
+    profil_enseignant: { nom: texteEntre(0, 100), prenom: texteEntre(0, 100), etablissement: texteEntre(0, 150), annee_id: estUuid, periode_id: nul(estUuid) },
+    annee_scolaire: { libelle: texteEntre(1, 50), debut: estJour, fin: estJour, statut: parmi("active", "archivee") },
+    periode: { annee_id: estUuid, libelle: texteEntre(1, 100), ordre: estEntier, debut: nul(estJour), fin: nul(estJour) },
+    niveau: { code: texteEntre(1, 40), libelle: texteEntre(1, 100), ordre: estEntier, actif: estBooleen },
+    matiere: { code: texteEntre(1, 40), libelle: texteEntre(1, 100), ordre: estEntier, actif: estBooleen },
+    classe: { ...CHAMPS_1.classe, annee_id: estUuid, niveau_id: estUuid },
+    inscription: { ...CHAMPS_1.inscription, date_entree: nul(estJour), date_sortie: nul(estJour) },
+    chapitre: { ...CHAMPS_1.chapitre, niveau_id: estUuid, matiere_id: estUuid, ordre: estEntier },
+    creneau: { annee_id: estUuid, classe_id: estUuid, matiere_id: estUuid, jour: v => estEntier(v) && v <= 7, debut: estHeure, fin: estHeure, recurrence: parmi("toutes") },
+    seance: { ...CHAMPS_1.seance, matiere_id: estUuid, creneau_id: nul(estUuid), debut_prevu: nul(estHeure), fin_prevue: nul(estHeure), ouverte_le: estDate, cloturee_le: nul(estDate), partie_id: nul(estUuid), cle_activite: estCle },
+    activite: { ...CHAMPS_1.activite, type: TYPE_ACTIVITE, activite_modele_id: estUuid, cle: estCle },
+    preparation: { partie_id: estUuid },
+    preparation_version: { preparation_id: estUuid, numero_version: estEntier, ...Object.fromEntries(INTRO.map(c => [c, texteEntre(0, 500)])), problematique: texteEntre(0, 1000) },
+    idee_generale: { preparation_version_id: estUuid, ordre: estEntier, phrase_complete: texteEntre(0, 1000) },
+    activite_modele: { preparation_version_id: estUuid, cle: estCle, type: TYPE_ACTIVITE, titre: texteEntre(1, 200), ordre: estEntier },
+    progression_classe: { classe_id: estUuid, partie_id: estUuid, statut: estProgression, origine: parmi("initialisation", "saisie") },
+    evenement_progression: { progression_id: estUuid, seance_id: nul(estUuid), rang: estEntier, statut_avant: estProgression, statut_apres: estProgression },
+    appel: { seance_id: estUuid, inscription_id: estUuid, statut_initial: nul(estPresence), ...ETAT },
+    correction_appel: { appel_id: estUuid, rang: estEntier, nature: parmi("saisie", "regularisation", "arrivee", "annulation"), avant: v => !ecart(v, ETAT), apres: v => !ecart(v, ETAT) }
+  };
+  const LIENS_1 = {
+    inscription: { eleve_id: "eleve", classe_id: "classe" }, partie: { chapitre_id: "chapitre" }, activite: { partie_id: "partie", seance_id: "seance" },
+    seance: { classe_id: "classe" }, observation: { activite_id: "activite", inscription_id: "inscription" }, observation_revision: { observation_id: "observation" }
+  };
+  const LIENS = {
+    ...LIENS_1, profil_enseignant: { annee_id: "annee_scolaire", periode_id: "periode" }, periode: { annee_id: "annee_scolaire" }, classe: { annee_id: "annee_scolaire", niveau_id: "niveau" },
+    chapitre: { niveau_id: "niveau", matiere_id: "matiere" }, creneau: { annee_id: "annee_scolaire", classe_id: "classe", matiere_id: "matiere" },
+    seance: { classe_id: "classe", matiere_id: "matiere", creneau_id: "creneau", partie_id: "partie" }, activite: { ...LIENS_1.activite, activite_modele_id: "activite_modele" },
+    preparation: { partie_id: "partie" }, preparation_version: { preparation_id: "preparation" }, idee_generale: { preparation_version_id: "preparation_version" }, activite_modele: { preparation_version_id: "preparation_version" },
+    progression_classe: { classe_id: "classe", partie_id: "partie" }, evenement_progression: { progression_id: "progression_classe", seance_id: "seance" },
+    appel: { seance_id: "seance", inscription_id: "inscription" }, correction_appel: { appel_id: "appel" }
+  };
+  const UNIQUES_1 = [["inscription", "eleve_id", "classe_id"], ["inscription", "classe_id", "ordre"], ["partie", "chapitre_id", "ordre"], ["observation", "activite_id", "inscription_id"]];
+  const UNIQUES = [...UNIQUES_1, ["annee_scolaire", "libelle"], ["periode", "annee_id", "ordre"], ["niveau", "code"], ["matiere", "code"], ["classe", "annee_id", "nom"], ["preparation", "partie_id"],
+    ["preparation_version", "preparation_id", "numero_version"], ["idee_generale", "preparation_version_id", "ordre"], ["activite_modele", "preparation_version_id", "cle"], ["activite", "seance_id", "partie_id", "cle"],
+    ["progression_classe", "classe_id", "partie_id"], ["evenement_progression", "progression_id", "rang"], ["appel", "seance_id", "inscription_id"], ["correction_appel", "appel_id", "rang"]];
+  const NOMS = { classe: "une classe", niveau: "un niveau", matiere: "une matière", annee_scolaire: "une année", periode: "une période" };
+
   const champsDe = (n, schema) => n === "meta" ? { cle: v => /^migration_\d+$/.test(v), de: estEntier, vers: estEntier, date: estDate }
-    : { ...COMMUNS, ...CHAMPS[n], ...(n === "observation" && schema >= 2 ? { origine: parmi("saisie") } : {}) };
+    : { ...COMMUNS, ...(schema >= 3 ? CHAMPS : CHAMPS_1)[n], ...(n === "observation" && schema >= 2 ? { origine: parmi("saisie") } : {}) };
   /* Mêmes champs, ni plus ni moins, chacun du bon type. Renvoie le premier écart. */
   function ecart(objet, regles) {
     if (!estObjet(objet)) return "objet attendu";
@@ -61,89 +102,320 @@ const Metier = (() => {
     return null;
   }
 
-  /* Contrôle complet d'un contenu pour un schéma donné. Renvoie la liste des anomalies. */
-  function anomalies(t, schema) {
-    const pb = [];
+  /* Contrôle d'un contenu. complet = toute la base ; sinon seules les tables chargées sont contrôlées. */
+  function anomalies(t, schema, complet = true) {
+    const pb = [], attendues = tablesDe(schema);
     if (!estObjet(t)) return ["Contenu absent"];
-    for (const n of Object.keys(t)) if (!TABLES.includes(n)) pb.push("Table inattendue");
-    for (const n of TABLES) if (!Object.hasOwn(t, n) || !Array.isArray(t[n])) pb.push("Table absente : " + n);
+    for (const n of Object.keys(t)) if (!attendues.includes(n)) pb.push("Table inattendue"); else if (!Array.isArray(t[n])) pb.push("Table absente : " + n);
+    if (complet) for (const n of attendues) if (!Object.hasOwn(t, n)) pb.push("Table absente : " + n);
     if (pb.length) return pb;
-    for (const n of TABLES) for (const l of t[n]) { const e = ecart(l, champsDe(n, schema)); if (e) pb.push(n + ", " + e); }
-    for (const n of ["classe", "eleve", "inscription", "chapitre", "partie", "activite", "seance"]) if (!t[n].length) pb.push("Table vide : " + n);
+    const presentes = attendues.filter(n => Object.hasOwn(t, n));
+    for (const n of presentes) { const regles = champsDe(n, schema); for (const l of t[n]) { const e = ecart(l, regles); if (e) pb.push(n + ", " + e); } }
+    if (complet) for (const n of schema >= 3 ? ["annee_scolaire"] : TABLES_1.slice(1, 8)) if (!t[n].length) pb.push("Table vide : " + n);
+    if (complet && schema >= 3 && t.profil_enseignant.length !== 1) pb.push("Un seul profil enseignant attendu");
     if (pb.length) return pb;
     const index = {}, tous = new Set();
-    for (const n of TABLES) {
-      index[n] = new Map();
-      for (const l of t[n]) { const c = n === "meta" ? l.cle : l.id; if (tous.has(c)) pb.push("Identifiant en double : " + n); tous.add(c); index[n].set(c, l); }
-    }
-    for (const [n, liens] of Object.entries(LIENS)) for (const l of t[n]) for (const [champ, cible] of Object.entries(liens))
-      if (!index[cible].has(l[champ])) pb.push("Lien rompu : " + n + "." + champ);
-    for (const m of t.meta) if (m.cle !== "migration_" + m.vers || m.de >= m.vers || m.vers > schema) pb.push("Migration incohérente");
+    for (const n of presentes) { index[n] = new Map(); for (const l of t[n]) { const c = n === "meta" ? l.cle : l.id; if (tous.has(c)) pb.push("Identifiant en double : " + n); tous.add(c); index[n].set(c, l); } }
+    for (const [n, liens] of Object.entries(schema >= 3 ? LIENS : LIENS_1)) if (index[n]) for (const [champ, cible] of Object.entries(liens)) if (index[cible]) for (const l of t[n])
+      if (l[champ] !== null && !index[cible].has(l[champ])) pb.push("Lien rompu : " + n + "." + champ);
+    for (const m of t.meta || []) if (m.cle !== "migration_" + m.vers || m.de >= m.vers || m.vers > schema) pb.push("Migration incohérente");
     if (pb.length) return pb;
-    const unique = (n, champs) => { const vus = new Set(); for (const l of t[n]) { const c = champs.map(x => l[x]).join("|"); if (vus.has(c)) pb.push("Doublon : " + n); vus.add(c); } };
-    unique("inscription", ["eleve_id", "classe_id"]); unique("inscription", ["classe_id", "ordre"]); unique("partie", ["chapitre_id", "ordre"]);
-    unique("activite", ["seance_id", "ordre"]); unique("observation", ["activite_id", "inscription_id"]);
-    const historique = new Map(t.observation.map(o => [o.id, []]));
-    for (const r of t.observation_revision) historique.get(r.observation_id).push(r);
-    for (const o of t.observation) {
-      if (index.seance.get(index.activite.get(o.activite_id).seance_id).classe_id !== index.inscription.get(o.inscription_id).classe_id) pb.push("Élève et séance de classes différentes");
+    for (const [n, ...champs] of schema >= 3 ? UNIQUES : UNIQUES_1) if (index[n]) {
+      const vus = new Set(); for (const l of t[n]) { const c = champs.map(x => l[x]).join("|"); if (vus.has(c)) pb.push(NOMS[n] ? "Il existe déjà " + NOMS[n] + " avec ce nom" : "Doublon : " + n); vus.add(c); }
+    }
+    const lire = (n, i) => index[n] && index[n].get(i);
+    for (const o of t.observation || []) {
+      const a = lire("activite", o.activite_id), s = a && lire("seance", a.seance_id), i = lire("inscription", o.inscription_id);
+      if (s && i && s.classe_id !== i.classe_id) pb.push("Élève et séance de classes différentes");
+    }
+    if (complet) {
       /* L'historique doit mener de « non observé » au résultat actuel, avec une ligne par révision. */
-      const h = historique.get(o.id), solde = v => h.filter(r => r.nouvelle_valeur === v).length - h.filter(r => r.ancienne_valeur === v).length;
-      if (h.length !== o.revision || h.some(r => r.ancienne_valeur === r.nouvelle_valeur) || [null, ...RESULTATS].some(v => solde(v) !== (v === o.resultat) - (v === null))) pb.push("Historique incohérent avec le résultat");
+      const h = new Map(t.observation.map(o => [o.id, []])); for (const r of t.observation_revision) h.get(r.observation_id).push(r);
+      for (const o of t.observation) {
+        const l = h.get(o.id), solde = v => l.filter(r => r.nouvelle_valeur === v).length - l.filter(r => r.ancienne_valeur === v).length;
+        if (l.length !== o.revision || l.some(r => r.ancienne_valeur === r.nouvelle_valeur) || [null, ...RESULTATS].some(v => solde(v) !== (v === o.resultat) - (v === null))) pb.push("Historique incohérent avec le résultat");
+      }
+    }
+    if (schema >= 3) {
+      for (const n of ["annee_scolaire", "periode"]) for (const l of t[n] || []) if (l.debut && l.fin && l.debut > l.fin) pb.push("La date de fin précède la date de début");
+      for (const c of t.creneau || []) if (c.debut >= c.fin) pb.push("L'heure de fin doit suivre l'heure de début");
+      for (const i of t.inscription || []) if (i.date_entree && i.date_sortie && i.date_sortie < i.date_entree) pb.push("La sortie précède l'entrée de l'élève");
+      for (const s of t.seance || []) if ((s.statut === "cloturee") !== (s.cloturee_le !== null)) pb.push("Clôture incohérente");
+      for (const p of t.profil_enseignant || []) { const q = p.periode_id && lire("periode", p.periode_id); if (q && q.annee_id !== p.annee_id) pb.push("Période d'une autre année"); }
+      for (const a of t.appel || []) {
+        const s = lire("seance", a.seance_id), i = lire("inscription", a.inscription_id);
+        if (s && i && s.classe_id !== i.classe_id) pb.push("Appel d'un élève d'une autre classe");
+        if ((a.statut === "retard") !== (a.retard_min !== null) || (a.statut !== "retard" && (a.heure_arrivee_connue || a.motif))) pb.push("Retard incohérent");
+        if (a.arrivee_constatee && a.statut !== "absent") pb.push("Arrivée incohérente");
+      }
+      for (const m of t.activite_modele || []) if (m.cle.split(":")[0] !== (m.type === "idee_generale" ? "idee" : m.type)) pb.push("Activité incohérente");
+      for (const a of t.activite || []) {
+        const m = lire("activite_modele", a.activite_modele_id), v = m && lire("preparation_version", m.preparation_version_id), p = v && lire("preparation", v.preparation_id);
+        if (m && (m.cle !== a.cle || m.type !== a.type)) pb.push("Activité et préparation différentes"); if (p && p.partie_id !== a.partie_id) pb.push("Activité rattachée à une autre partie");
+      }
+      if (complet) {
+        const appels = new Set(t.appel.map(a => a.seance_id + a.inscription_id)), ca = new Map(t.appel.map(a => [a.id, []])), ep = new Map(t.progression_classe.map(p => [p.id, []]));
+        for (const o of t.observation) if (!appels.has(lire("activite", o.activite_id).seance_id + o.inscription_id)) pb.push("Observation sans élève dans l'appel");
+        for (const c of t.correction_appel) ca.get(c.appel_id).push(c); for (const e of t.evenement_progression) ep.get(e.progression_id).push(e);
+        for (const a of t.appel) {
+          const l = ca.get(a.id).sort((x, y) => x.rang - y.rang); let etat = ETAT_VIDE;
+          if (l.length !== a.revision - 1 || l.some((c, k) => { const ok = c.rang === k + 1 && pareil(ordonner(c.avant), etat); etat = ordonner(c.apres); return !ok; }) || !pareil(etat, etatDe(a)) || (l.length ? a.statut_initial !== l[0].apres.statut : a.statut_initial !== null)) pb.push("Historique d'appel incohérent");
+        }
+        for (const p of t.progression_classe) {
+          const l = ep.get(p.id).sort((x, y) => x.rang - y.rang);
+          if (l.length !== p.revision - 1 || l.some((e, k) => e.rang !== k + 1 || (k && e.statut_avant !== l[k - 1].statut_apres)) || (l.length && l.at(-1).statut_apres !== p.statut)) pb.push("Historique de progression incohérent");
+        }
+        for (const p of t.partie) if (!t.preparation.some(x => x.partie_id === p.id)) pb.push("Partie sans préparation");
+        for (const p of t.preparation) if (!t.preparation_version.some(v => v.preparation_id === p.id)) pb.push("Préparation sans version");
+      }
     }
     return pb;
   }
-  /* Migration du contenu. Toute nouvelle version du schéma ajoute une étape, sans rien retirer. */
-  const MIGRATIONS = { 2: t => { for (const o of t.observation) if (!("origine" in o)) o.origine = "saisie"; } };
+  const ordonner = e => Object.fromEntries(Object.keys(ETAT).map(c => [c, e[c]])), etatDe = ordonner;
+  const ETAT_VIDE = { statut: "a_verifier", retard_min: null, heure_arrivee_connue: null, motif: null, arrivee_constatee: false };
+
+  /* ---------- Lot de modifications : rien n'est écrit tant que tout n'est pas valide ---------- */
+  class Lot {
+    constructor(t) { this.t = t; this.changes = new Map(); this.retires = []; }
+    lire(n, i) { const l = this.t[n].find(x => x.id === i); if (!l) throw new Error("Élément introuvable."); return l; }
+    ajouter(n, o) { const l = base(o); this.t[n].push(l); this.changes.set(l.id, [n, l]); return l; }
+    modifier(n, i, v) {
+      const l = this.lire(n, i); if (Object.keys(v).every(c => pareil(l[c], v[c]))) return false;
+      Object.assign(l, v, { revision: l.revision + 1, modifie_le: maintenant() }); this.changes.set(i, [n, l]); return true;
+    }
+    retirer(n, i) { this.t[n] = this.t[n].filter(x => x.id !== i); this.changes.delete(i); this.retires.push([n, i]); }
+  }
+  const suivant = l => l.reduce((m, x) => Math.max(m, x.ordre), 0) + 1;
+  const vivants = l => l.filter(x => !x.archive_le);
+  const inscrits = (t, classe_id, jour) => t.inscription.filter(i => i.classe_id === classe_id && i.statut === "active" && !i.archive_le && (!i.date_entree || i.date_entree <= jour) && (!i.date_sortie || i.date_sortie >= jour)).sort((a, b) => a.ordre - b.ordre);
+  const parties = (t, chapitre_id) => vivants(t.partie).filter(p => p.chapitre_id === chapitre_id).sort((a, b) => a.ordre - b.ordre);
+  const chapitres = (t, niveau_id, matiere_id) => vivants(t.chapitre).filter(c => c.niveau_id === niveau_id && c.matiere_id === matiere_id).sort((a, b) => a.ordre - b.ordre);
+  function versionCourante(t, partie_id) { const p = t.preparation.find(x => x.partie_id === partie_id); return t.preparation_version.filter(v => v.preparation_id === p.id).sort((a, b) => b.numero_version - a.numero_version)[0]; }
+  const modeles = (t, version_id) => t.activite_modele.filter(m => m.preparation_version_id === version_id).sort((a, b) => a.ordre - b.ordre);
+  const idees = (t, version_id) => t.idee_generale.filter(i => i.preparation_version_id === version_id).sort((a, b) => a.ordre - b.ordre);
+  /* Absent à l'appel mais arrivée constatée ou travail observé : à compléter en fin de séance. */
+  const aRegulariser = (appel, observe) => appel.statut === "absent" && (appel.arrivee_constatee || observe);
+  const statutProgression = (t, classe_id, partie_id) => (t.progression_classe.find(p => p.classe_id === classe_id && p.partie_id === partie_id) || { statut: "non_commence" }).statut;
+
+  function poserModeles(l, version_id, nbIdees) {
+    const voulus = [["introduction", "introduction", "Introduction"], ["problematique", "problematique", "Problématique"], ...Array.from({ length: nbIdees }, (_, i) => ["idee:" + (i + 1), "idee_generale", "Idée générale " + (i + 1)])];
+    const ex = modeles(l.t, version_id); for (const m of ex) if (!voulus.some(v => v[0] === m.cle)) l.retirer("activite_modele", m.id);
+    voulus.forEach(([cle, type, titre], i) => { if (!ex.some(m => m.cle === cle)) l.ajouter("activite_modele", { preparation_version_id: version_id, cle, type, titre, ordre: i + 1 }); });
+  }
+  function poserVersion(l, preparation_id, numero_version, champs, phrases) {
+    const v = l.ajouter("preparation_version", { preparation_id, numero_version, ...Object.fromEntries([...INTRO, "problematique"].map(c => [c, champs[c] || ""])) });
+    phrases.forEach((phrase_complete, i) => l.ajouter("idee_generale", { preparation_version_id: v.id, ordre: i + 1, phrase_complete })); poserModeles(l, v.id, phrases.length); return v;
+  }
+  function poserPartie(l, chapitre_id, titre, champs = {}, phrases = ["", "", ""]) {
+    const p = l.ajouter("partie", { chapitre_id, titre, ordre: suivant(l.t.partie.filter(x => x.chapitre_id === chapitre_id)) });
+    poserVersion(l, l.ajouter("preparation", { partie_id: p.id }).id, 1, champs, phrases); return p;
+  }
+  function seanceOuverte(l, i) { const s = l.lire("seance", i); if (s.statut !== "en_cours") throw new Error("Séance clôturée : la rouvrir pour la modifier."); return s; }
+  function changerAppel(l, a, etat, nature) {
+    const avant = etatDe(a), apres = ordonner({ ...avant, ...etat }); if (pareil(avant, apres)) return false;
+    l.ajouter("correction_appel", { appel_id: a.id, rang: a.revision, nature, avant, apres });
+    return l.modifier("appel", a.id, { ...apres, ...(a.revision === 1 ? { statut_initial: apres.statut } : {}) });
+  }
+  const SANS_RETARD = { retard_min: null, heure_arrivee_connue: null, motif: null, arrivee_constatee: false };
+  const appelDe = (l, seance_id, inscription_id) => { const a = l.t.appel.find(x => x.seance_id === seance_id && x.inscription_id === inscription_id); if (!a) throw new Error("Élève absent de la liste d'appel."); return a; };
+
+  /* ---------- Gestes ---------- */
+  const gestes = {
+    ouvrirSeance(l, { classe_id, matiere_id, creneau_id = null, jour }) {
+      const c = creneau_id && l.lire("creneau", creneau_id), classe = l.lire("classe", classe_id); if (classe.archive_le) throw new Error("Classe archivée.");
+      const existe = l.t.seance.find(s => s.date_locale === jour && (creneau_id ? s.creneau_id === creneau_id : !s.creneau_id && s.classe_id === classe_id && s.matiere_id === matiere_id && s.statut === "en_cours"));
+      if (existe) return existe.id;
+      /* Contexte proposé : première partie en cours ou à reprendre de la classe, sinon la première partie. */
+      const possibles = chapitres(l.t, classe.niveau_id, matiere_id).flatMap(x => parties(l.t, x.id)), p = possibles.find(x => ["en_cours", "a_reprendre"].includes(statutProgression(l.t, classe_id, x.id))) || possibles[0];
+      const s = l.ajouter("seance", { classe_id, matiere_id, creneau_id, date_locale: jour, debut_prevu: c ? c.debut : null, fin_prevue: c ? c.fin : null, ouverte_le: maintenant(), cloturee_le: null, statut: "en_cours", partie_id: p ? p.id : null, cle_activite: "introduction" });
+      gestes.completerAppel(l, { seance_id: s.id }); return s.id;
+    },
+    /* La liste d'appel est figée dans la séance ; seuls de nouveaux inscrits peuvent s'y ajouter. */
+    completerAppel(l, { seance_id }) {
+      const s = seanceOuverte(l, seance_id), deja = new Set(l.t.appel.filter(a => a.seance_id === s.id).map(a => a.inscription_id));
+      const n = inscrits(l.t, s.classe_id, s.date_locale).filter(i => !deja.has(i.id)); for (const i of n) l.ajouter("appel", { seance_id: s.id, inscription_id: i.id, statut_initial: null, ...ETAT_VIDE }); return n.length;
+    },
+    pointer(l, { seance_id, inscription_id, statut }) { seanceOuverte(l, seance_id); if (!["present", "absent", "a_verifier"].includes(statut)) throw new Error("Statut d'appel inconnu."); return changerAppel(l, appelDe(l, seance_id, inscription_id), { statut, ...SANS_RETARD }, "saisie"); },
+    tousPresents(l, { seance_id }) { seanceOuverte(l, seance_id); return l.t.appel.filter(a => a.seance_id === seance_id && a.statut === "a_verifier").filter(a => changerAppel(l, a, { statut: "present" }, "saisie")).length; },
+    constaterArrivee(l, { seance_id, inscription_id }) { seanceOuverte(l, seance_id); const a = appelDe(l, seance_id, inscription_id); if (a.statut !== "absent") throw new Error("Cet élève n'est pas noté absent."); return changerAppel(l, a, { arrivee_constatee: true }, "arrivee"); },
+    /* minutes = null : absence confirmée. L'heure d'arrivée n'est jamais déduite. */
+    regulariser(l, { seance_id, inscription_id, minutes, heure = null, motif = null }) {
+      seanceOuverte(l, seance_id); const a = appelDe(l, seance_id, inscription_id);
+      if (minutes === null) return changerAppel(l, a, { statut: "absent", ...SANS_RETARD }, "regularisation");
+      if (!estMinutes(minutes)) throw new Error("Durée attendue : de 1 à 240 minutes."); if (heure !== null && !estHeure(heure)) throw new Error("Heure d'arrivée invalide.");
+      return changerAppel(l, a, { statut: "retard", retard_min: minutes, heure_arrivee_connue: heure, motif, arrivee_constatee: false }, "regularisation");
+    },
+    annulerAppel(l, { seance_id, inscription_id }) {
+      seanceOuverte(l, seance_id); const a = appelDe(l, seance_id, inscription_id), d = l.t.correction_appel.filter(c => c.appel_id === a.id).sort((x, y) => y.rang - x.rang)[0];
+      if (!d) throw new Error("Aucune modification à annuler."); return changerAppel(l, a, d.avant, "annulation");
+    },
+    observer(l, { seance_id, partie_id, cle, inscription_id, resultat }) {
+      if (!estResultat(resultat)) throw new Error("Résultat inconnu."); seanceOuverte(l, seance_id);
+      const p = appelDe(l, seance_id, inscription_id); let a = l.t.activite.find(x => x.seance_id === seance_id && x.partie_id === partie_id && x.cle === cle);
+      const o = a && l.t.observation.find(x => x.activite_id === a.id && x.inscription_id === inscription_id);
+      if (o ? o.resultat === resultat : resultat === null) return false;
+      if (resultat !== null && p.statut === "absent" && !p.arrivee_constatee) throw new Error("Élève absent : toucher d'abord « Arrivé ».");
+      if (!a) { const m = modeles(l.t, versionCourante(l.t, partie_id).id).find(x => x.cle === cle); if (!m) throw new Error("Activité introuvable."); a = l.ajouter("activite", { partie_id, seance_id, activite_modele_id: m.id, cle, type: m.type, titre: m.titre, ordre: m.ordre }); }
+      const m = maintenant(); let i;
+      if (o) { i = o.id; l.ajouter("observation_revision", { observation_id: i, ancienne_valeur: o.resultat, nouvelle_valeur: resultat }); l.modifier("observation", i, { resultat }); }
+      else { i = l.ajouter("observation", { activite_id: a.id, inscription_id, resultat, observe_le: m, origine: "saisie" }).id; l.ajouter("observation_revision", { observation_id: i, ancienne_valeur: null, nouvelle_valeur: resultat }); }
+      return true;
+    },
+    contexte(l, { seance_id, partie_id, cle }) { l.lire("partie", partie_id); return l.modifier("seance", seance_id, { partie_id, cle_activite: cle }); },
+    cloturer(l, { seance_id }) { seanceOuverte(l, seance_id); return l.modifier("seance", seance_id, { statut: "cloturee", cloturee_le: maintenant() }); },
+    rouvrir(l, { seance_id }) { return l.modifier("seance", seance_id, { statut: "en_cours", cloturee_le: null }); },
+    progresser(l, { classe_id, partie_id, statut, seance_id = null }) {
+      if (!estProgression(statut)) throw new Error("Statut inconnu.");
+      /* Depuis une séance, elle doit être ouverte. Depuis Mes classes, aucune séance n'est concernée. */
+      if (seance_id) seanceOuverte(l, seance_id); let p = l.t.progression_classe.find(x => x.classe_id === classe_id && x.partie_id === partie_id); const avant = p ? p.statut : "non_commence";
+      if (avant === statut) return false; if (!p) p = l.ajouter("progression_classe", { classe_id, partie_id, statut: "non_commence", origine: "saisie" });
+      l.ajouter("evenement_progression", { progression_id: p.id, seance_id, rang: p.revision, statut_avant: avant, statut_apres: statut }); return l.modifier("progression_classe", p.id, { statut });
+    },
+    /* ----- Configuration : les libellés changent, jamais les identifiants ----- */
+    configurer(l, { table, id: i, valeurs }) {
+      if (i) { l.modifier(table, i, valeurs); return i; } const o = { ...valeurs };
+      if (["niveau", "matiere"].includes(table)) { o.code = "p-" + id().slice(0, 13); o.actif = true; }
+      if (["niveau", "matiere", "periode"].includes(table)) o.ordre = suivant(l.t[table]);
+      if (table === "creneau") o.recurrence = "toutes"; if (["creneau", "periode", "classe"].includes(table)) o.annee_id = l.t.profil_enseignant[0].annee_id;
+      return l.ajouter(table, o).id;
+    },
+    archiver(l, { table, id: i, oui }) {
+      if (oui && table === "partie" && parties(l.t, l.lire("partie", i).chapitre_id).length < 2) throw new Error("Un chapitre garde au moins une partie.");
+      if (oui && table === "periode" && l.t.profil_enseignant[0].periode_id === i) throw new Error("Choisir d'abord une autre période en cours dans le profil.");
+      return l.modifier(table, i, { archive_le: oui ? maintenant() : null });
+    },
+    /* Lot 1 : noms générés, aucun nom réel ne peut être saisi. */
+    ajouterEleveFictif(l, { classe_id, jour }) {
+      const n = l.t.eleve.reduce((m, e) => Math.max(m, Number((/^Démo (\d+)$/.exec(e.nom) || [0, 0])[1])), 0) + 1, e = l.ajouter("eleve", { nom: "Démo " + deux(n), prenom: "Élève" });
+      return l.ajouter("inscription", { eleve_id: e.id, classe_id, ordre: suivant(l.t.inscription.filter(x => x.classe_id === classe_id)), statut: "active", date_entree: jour, date_sortie: null }).id;
+    },
+    basculerInscription(l, { id: i, active, jour }) { return l.modifier("inscription", i, active ? { statut: "active", date_sortie: null } : { statut: "inactive", date_sortie: jour }); },
+    ajouterChapitre(l, { titre, niveau_id, matiere_id, nombre }) {
+      if (!estEntier(nombre) || nombre > 20) throw new Error("Nombre de parties attendu : de 1 à 20.");
+      const c = l.ajouter("chapitre", { titre, niveau_id, matiere_id, ordre: suivant(l.t.chapitre) }); for (let i = 1; i <= nombre; i++) poserPartie(l, c.id, "Partie " + i); return c.id;
+    },
+    ajouterPartie(l, { chapitre_id, titre }) { l.lire("chapitre", chapitre_id); return poserPartie(l, chapitre_id, titre).id; },
+    deplacerPartie(l, { id: i, sens }) {
+      const p = l.lire("partie", i), f = parties(l.t, p.chapitre_id), v = f[f.indexOf(p) + sens]; if (!v) return false; const a = p.ordre, b = v.ordre; l.modifier("partie", p.id, { ordre: b }); return l.modifier("partie", v.id, { ordre: a });
+    },
+    /* Une version déjà utilisée en séance n'est jamais modifiée : une nouvelle version est créée. */
+    enregistrerPreparation(l, { partie_id, titre, champs, phrases }) {
+      l.modifier("partie", partie_id, { titre }); const v = versionCourante(l.t, partie_id), ex = idees(l.t, v.id), vals = Object.fromEntries([...INTRO, "problematique"].map(c => [c, champs[c] || ""]));
+      if (Object.keys(vals).every(c => vals[c] === v[c]) && pareil(ex.map(i => i.phrase_complete), phrases)) return v.numero_version;
+      const ids = new Set(modeles(l.t, v.id).map(m => m.id)); if (l.t.activite.some(a => ids.has(a.activite_modele_id))) return poserVersion(l, v.preparation_id, v.numero_version + 1, vals, phrases).numero_version;
+      l.modifier("preparation_version", v.id, vals); ex.slice(phrases.length).forEach(i => l.retirer("idee_generale", i.id));
+      phrases.forEach((phrase_complete, k) => ex[k] ? l.modifier("idee_generale", ex[k].id, { phrase_complete }) : l.ajouter("idee_generale", { preparation_version_id: v.id, ordre: k + 1, phrase_complete })); poserModeles(l, v.id, phrases.length); return v.numero_version;
+    }
+  };
+
+  /* ---------- Jeux de départ, tous fictifs ---------- */
+  const vide = () => Object.fromEntries(TABLES.map(n => [n, []]));
+  function anneeDe(jour) { const [a, m] = jour.split("-").map(Number), d = m >= 8 ? a : a - 1; return { libelle: d + "-" + (d + 1), debut: d + "-08-01", fin: d + 1 + "-07-31", statut: "active" }; }
+  function socle(l, jour, profil = {}, niveauxActifs = ["3e"], matieresActives = null) {
+    const a = l.ajouter("annee_scolaire", anneeDe(jour)), p = l.ajouter("periode", { annee_id: a.id, libelle: "Période 1", ordre: 1, debut: null, fin: null });
+    ["6e", "5e", "4e", "3e"].forEach((c, i) => l.ajouter("niveau", { code: c, libelle: c, ordre: i + 1, actif: niveauxActifs.includes(c) }));
+    [["histoire", "Histoire"], ["geographie", "Géographie"], ["emc", "EMC"]].forEach(([code, libelle], i) => l.ajouter("matiere", { code, libelle, ordre: i + 1, actif: !matieresActives || matieresActives.includes(code) }));
+    l.ajouter("profil_enseignant", { nom: "", prenom: "", etablissement: "", ...profil, annee_id: a.id, periode_id: p.id }); return a;
+  }
+  const par = (l, n, code) => l.t[n].find(x => x.code === code);
+  function inscrire(l, classe_id, nom, reste = {}) { const e = l.ajouter("eleve", { nom, prenom: "Élève" }); return l.ajouter("inscription", { eleve_id: e.id, classe_id, ordre: suivant(l.t.inscription.filter(x => x.classe_id === classe_id)), statut: "active", date_entree: null, date_sortie: null, ...reste }); }
+  const exemple = n => [{ intro_quoi: "Thème fictif " + n, intro_quand: "Période fictive", intro_qui: "Acteurs fictifs", intro_ou: "Lieu fictif", problematique: "Comment le thème fictif " + n + " évolue-t-il ?" }, [1, 2, 3].map(i => "Idée générale fictive " + i + " de la partie " + n + ".")];
+  function classeDemo(l, a, jour, { niveau, matiere, nom, nbParties }) {
+    const c = l.ajouter("classe", { annee_id: a.id, niveau_id: par(l, "niveau", niveau).id, nom }), m = par(l, "matiere", matiere).id, h = l.ajouter("chapitre", { niveau_id: c.niveau_id, matiere_id: m, titre: "Chapitre de démonstration", ordre: 1 });
+    const ps = Array.from({ length: nbParties }, (_, i) => poserPartie(l, h.id, "Partie " + (i + 1), ...exemple(i + 1)));
+    l.ajouter("progression_classe", { classe_id: c.id, partie_id: ps[0].id, statut: "termine", origine: "initialisation" }); if (ps[1]) l.ajouter("progression_classe", { classe_id: c.id, partie_id: ps[1].id, statut: "en_cours", origine: "initialisation" });
+    const j = jourSemaine(jour); l.ajouter("creneau", { annee_id: a.id, classe_id: c.id, matiere_id: m, jour: j, debut: "08:00", fin: "08:45", recurrence: "toutes" }); l.ajouter("creneau", { annee_id: a.id, classe_id: c.id, matiere_id: m, jour: j % 7 + 1, debut: "09:00", fin: "09:45", recurrence: "toutes" });
+    return c;
+  }
+  const JEUX = {
+    demo: ["Démonstration", (l, jour) => { const a = socle(l, jour, { prenom: "Professeur", nom: "Démo" }), c = classeDemo(l, a, jour, { niveau: "3e", matiere: "histoire", nom: "3E-DEMO", nbParties: 2 }); for (let i = 1; i <= 6; i++) inscrire(l, c.id, "Démo " + deux(i), i === 6 ? { date_entree: jour } : {}); }],
+    homonymes: ["Test homonymes", (l, jour) => { const a = socle(l, jour, { prenom: "Professeur", nom: "Démo" }), c = classeDemo(l, a, jour, { niveau: "3e", matiere: "histoire", nom: "3E-HOMONYMES", nbParties: 2 }); inscrire(l, c.id, "Démo 01"); inscrire(l, c.id, "Démo 01"); inscrire(l, c.id, "Démo 02"); inscrire(l, c.id, "Démo 03", { statut: "inactive", date_sortie: jour }); }],
+    profil2: ["Deuxième profil", (l, jour) => { const a = socle(l, jour, { prenom: "Collègue", nom: "Exemple", etablissement: "Collège fictif" }, ["4e", "5e"], ["geographie"]), c = classeDemo(l, a, jour, { niveau: "4e", matiere: "geographie", nom: "4E-TEST", nbParties: 3 }); for (let i = 1; i <= 4; i++) inscrire(l, c.id, "Démo " + deux(i)); }],
+    vierge: ["Espace vierge", (l, jour) => { socle(l, jour); }]
+  };
+  function jeu(nom, jour = dateLocale()) { const l = new Lot(vide()); JEUX[nom][1](l, jour); return l.t; }
+
+  /* ---------- Migrations : chaque étape complète le contenu, sans rien retirer ---------- */
+  const MIGRATIONS = {
+    2: t => { for (const o of t.observation) if (!("origine" in o)) o.origine = "saisie"; },
+    3: t => {
+      for (const n of TABLES) if (!t[n]) t[n] = [];
+      const l = new Lot(t), jour = t.seance.map(s => s.date_locale).sort()[0] || dateLocale(), a = socle(l, jour), n3 = par(l, "niveau", "3e").id, his = par(l, "matiere", "histoire").id;
+      for (const c of t.classe) Object.assign(c, { annee_id: a.id, niveau_id: n3 });
+      for (const i of t.inscription) Object.assign(i, { date_entree: null, date_sortie: null });
+      t.chapitre.forEach((c, i) => Object.assign(c, { niveau_id: n3, matiere_id: his, ordre: i + 1 }));
+      /* Aucun contenu inventé : les préparations sont créées vides. */
+      for (const p of t.partie) poserVersion(l, l.ajouter("preparation", { partie_id: p.id }).id, 1, {}, []);
+      for (const s of t.seance) Object.assign(s, { matiere_id: his, creneau_id: null, debut_prevu: null, fin_prevue: null, ouverte_le: s.cree_le, cloturee_le: s.statut === "cloturee" ? s.modifie_le : null, partie_id: null, cle_activite: "introduction" });
+      for (const x of t.activite) Object.assign(x, { activite_modele_id: modeles(t, versionCourante(t, x.partie_id).id).find(m => m.cle === "introduction").id, cle: "introduction" });
+      /* Liste d'appel de l'époque, à vérifier : aucune présence supposée. */
+      for (const s of t.seance) for (const i of t.inscription) if (i.classe_id === s.classe_id && (i.statut === "active" || t.observation.some(o => o.inscription_id === i.id))) l.ajouter("appel", { seance_id: s.id, inscription_id: i.id, statut_initial: null, ...ETAT_VIDE });
+    }
+  };
   function migrer(t, de, vers) { for (let v = de + 1; v <= vers; v++) { if (!MIGRATIONS[v]) throw new Error("Étape de migration absente : " + v); MIGRATIONS[v](t); } return t; }
 
-  async function sha256(texte) {
-    const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(texte));
+  /* ---------- Sauvegarde ---------- */
+  async function sha256(donnees) {
+    const b = await crypto.subtle.digest("SHA-256", typeof donnees === "string" ? new TextEncoder().encode(donnees) : donnees);
     return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
   }
-  /* Code court à comparer à l'œil : dépend uniquement des observations, de leurs élèves et parties. */
-  async function codeControle(t) {
+  /* Même calcul que le mini-prototype : ce code ne change pas lors de la mise à jour. */
+  async function codeResultats(t) {
     const l = t.observation.filter(o => o.resultat).map(o => [o.id, o.activite_id, o.inscription_id, o.resultat].join("|")).sort();
     return l.length ? (await sha256(l.join("\n"))).slice(0, 6).toUpperCase() : "VIDE";
   }
-  /* Format 2 : l'empreinte du manifeste relie l'identité, la date, les quantités et le contenu.
-     Une empreinte détecte une altération ; ce n'est pas une signature prouvant l'auteur. */
-  const texteManifeste = m => JSON.stringify(Object.keys(m).filter(c => c !== "empreinte_manifeste").sort().map(c =>
-    [c, c === "decompte" ? TABLES.map(n => [n, m.decompte[n]]) : m[c]]));
+  /* Empreinte SHA-256 entière de toutes les données, sauf la position d'affichage mémorisée dans la séance.
+     C'est elle qui sert aux comparaisons faites par l'application. */
+  async function empreinteComplete(t) {
+    const net = (n, x) => { const o = Object.fromEntries(Object.keys(x).sort().map(c => [c, c === "avant" || c === "apres" ? ordonner(x[c]) : x[c]])); if (n === "seance") for (const c of ["partie_id", "cle_activite", "modifie_le", "revision"]) delete o[c]; return JSON.stringify(o); };
+    return sha256(TABLES.filter(n => n !== "meta").flatMap(n => t[n].map(x => n + net(n, x))).sort().join("\n"));
+  }
+  /* Six signes à comparer à l'œil par l'enseignant. Ne jamais l'utiliser pour décider : deux contenus peuvent avoir le même. */
+  const codeComplet = async t => (await empreinteComplete(t)).slice(0, 6).toUpperCase();
+  /* L'empreinte du manifeste relie identité, date, quantités et contenu. Elle détecte une altération ; ce n'est pas une signature. */
+  const texteManifeste = m => JSON.stringify(Object.keys(m).filter(c => c !== "empreinte_manifeste").sort().map(c => [c, c === "decompte" ? tablesDe(m.version_schema).map(n => [n, m.decompte[n]]) : m[c]]));
   async function sceller(manifeste, contenu) {
     const m = { ...manifeste, empreinte_sha256: await sha256(contenu) }; delete m.empreinte_manifeste;
-    if (m.version_format >= 2) m.empreinte_manifeste = await sha256(texteManifeste(m));
-    return JSON.stringify({ manifeste: m, contenu });
+    if (m.version_format >= 2) m.empreinte_manifeste = await sha256(texteManifeste(m)); return JSON.stringify({ manifeste: m, contenu });
   }
   async function creerPaquet(t, version, libelle) {
     return sceller({ format: FORMAT, version_format: VERSION_FORMAT, paquet_id: id(), cree_le: maintenant(), version_application: version.app, version_schema: version.schema,
       espace: libelle, mode: "demo", decompte: Object.fromEntries(TABLES.map(n => [n, t[n].length])), chiffre: false }, JSON.stringify(t));
   }
-  const REGLES_MANIFESTE = { format: parmi(FORMAT), version_format: parmi(1, 2), paquet_id: estUuid, cree_le: estDate, version_application: v => typeof v === "string" && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v),
-    version_schema: estEntier, espace: texteEntre(1, 100), mode: parmi("demo"), decompte: v => !ecart(v, Object.fromEntries(TABLES.map(n => [n, x => Number.isSafeInteger(x) && x >= 0]))), empreinte_sha256: estEmpreinte, chiffre: parmi(false) };
-  const TAILLE_MAX = 5000000;
+  const reglesManifeste = schema => ({ format: parmi(FORMAT), version_format: parmi(1, 2), paquet_id: estUuid, cree_le: estDate, version_application: v => typeof v === "string" && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v),
+    version_schema: estEntier, espace: texteEntre(1, 100), mode: parmi("demo"), decompte: v => !ecart(v, Object.fromEntries(tablesDe(schema).map(n => [n, x => Number.isSafeInteger(x) && x >= 0]))), empreinte_sha256: estEmpreinte, chiffre: parmi(false) });
   /* Lit et valide entièrement un paquet AVANT toute écriture. */
   async function lirePaquet(texte, version) {
     if (typeof texte !== "string" || texte.length > TAILLE_MAX) throw new Error("Fichier trop volumineux.");
-    let p, t; try { p = JSON.parse(texte); } catch { throw new Error("Fichier illisible ou incomplet."); }
+    let p, t, origine = null; try { p = JSON.parse(texte); } catch { throw new Error(texte.trim() ? "Fichier illisible ou incomplet." : "Fichier vide : il n'est peut-être pas encore téléchargé sur l'appareil."); }
     const m = p && p.manifeste;
     if (!estObjet(p) || !estObjet(m) || m.format !== FORMAT || ecart(p, { manifeste: estObjet, contenu: v => typeof v === "string" })) throw new Error("Ce fichier n'est pas une sauvegarde de l'application.");
     if (m.version_format !== 1 && m.version_format !== 2) throw new Error("Format de sauvegarde non reconnu.");
     if (m.mode !== "demo") throw new Error("Cette version n'accepte que des données de démonstration.");
-    const e = ecart(m, m.version_format === 2 ? { ...REGLES_MANIFESTE, empreinte_manifeste: estEmpreinte } : REGLES_MANIFESTE);
+    if (estEntier(m.version_schema) && m.version_schema > version.schema) throw new Error("Sauvegarde créée par une version plus récente : mettre l'application à jour.");
+    const regles = reglesManifeste(m.version_schema), e = ecart(m, m.version_format === 2 ? { ...regles, empreinte_manifeste: estEmpreinte } : regles);
     if (e) throw new Error("Informations de la sauvegarde invalides (" + e + ").");
     /* Le format 1 n'a été écrit que par les versions 0.1.0 et 0.1.1. */
     if (m.version_format === 1 && !["0.1.0", "0.1.1"].includes(m.version_application)) throw new Error("Informations de la sauvegarde invalides (format et version incompatibles).");
     if (await sha256(p.contenu) !== m.empreinte_sha256) throw new Error("Fichier abîmé ou modifié : l'empreinte ne correspond pas.");
     if (m.version_format === 2 && await sha256(texteManifeste(m)) !== m.empreinte_manifeste) throw new Error("Fichier modifié : l'identité ne correspond pas au contenu.");
-    if (m.version_schema > version.schema) throw new Error("Sauvegarde créée par une version plus récente : mettre l'application à jour.");
     try { t = JSON.parse(p.contenu); } catch { throw new Error("Contenu illisible."); }
-    const pb = anomalies(t, m.version_schema);
-    if (!pb.length) for (const n of TABLES) if (t[n].length !== m.decompte[n]) pb.push("Quantité différente : " + n);
+    const pb = anomalies(t, m.version_schema); if (!pb.length) for (const n of tablesDe(m.version_schema)) if (t[n].length !== m.decompte[n]) pb.push("Quantité différente : " + n);
     if (pb.length) throw new Error("Contenu incohérent : " + pb[0] + ".");
-    migrer(t, m.version_schema, version.schema);
-    const apres = anomalies(t, version.schema); if (apres.length) throw new Error("Contenu incohérent après conversion : " + apres[0] + ".");
-    return { manifeste: m, tables: t };
+    if (m.version_schema < version.schema) origine = JSON.parse(p.contenu); migrer(t, m.version_schema, version.schema); const apres = anomalies(t, version.schema); if (apres.length) throw new Error("Contenu incohérent après conversion : " + apres[0] + ".");
+    return { manifeste: m, tables: t, origine };
+  }
+  /* L'espace contient-il encore exactement ce que contient la sauvegarde ? La position d'affichage de la séance ne compte pas. */
+  async function memeContenu(paquet, t) {
+    if (!paquet.origine) return await empreinteComplete(paquet.tables) === await empreinteComplete(t);
+    /* Sauvegarde d'un ancien schéma : ses lignes doivent être inchangées, et le reste tel que la migration l'a créé. */
+    const o = paquet.origine, anciennes = tablesDe(paquet.manifeste.version_schema).filter(n => n !== "meta"), ignores = ["modifie_le", "revision"];
+    for (const n of anciennes) {
+      const l = new Map(t[n].map(x => [x.id, x])); if (l.size !== o[n].length) return false;
+      for (const x of o[n]) { const y = l.get(x.id); if (!y || Object.keys(x).some(c => !(n === "seance" && ignores.includes(c)) && !pareil(x[c], y[c]))) return false; }
+    }
+    const crees = new Set(["annee_scolaire", "periode", "niveau", "matiere", "profil_enseignant", "preparation", "preparation_version", "activite_modele", "appel"]), attendu = { annee_scolaire: 1, periode: 1, niveau: 4, matiere: 3, profil_enseignant: 1, preparation: o.partie.length, preparation_version: o.partie.length };
+    return TABLES.filter(n => n !== "meta" && !anciennes.includes(n)).every(n => crees.has(n) ? t[n].every(x => x.revision === 1 && !x.archive_le) && (attendu[n] === undefined || t[n].length === attendu[n]) : !t[n].length);
   }
   /* Espace issu de cette sauvegarde ? Format 1 : identité non protégée, on compare donc le contenu. */
   function dejaRestauree(m, espaces) {
@@ -151,5 +423,6 @@ const Metier = (() => {
     if (meme && meme.empreinte && meme.empreinte !== m.empreinte_sha256) throw new Error("Une autre sauvegarde portant le même identifiant, mais un contenu différent, a déjà été restaurée.");
     return meme || (m.version_format === 1 ? espaces.find(e => e.empreinte === m.empreinte_sha256) : undefined) || null;
   }
-  return { TABLES, RESULTATS, TAILLE_MAX, id, maintenant, base, jeuFictif, verifierResultat, anomalies, codeControle, sceller, creerPaquet, lirePaquet, dejaRestauree };
+  return { TABLES, tablesDe, CONFIG, RESULTATS, PRESENCES, PROGRESSIONS, JOURS, INTRO, JEUX, TAILLE_MAX, Lot, gestes, id, maintenant, dateLocale, jourSemaine, vivants, inscrits, parties, chapitres, versionCourante, modeles, idees, aRegulariser, statutProgression,
+    jeu, anomalies, migrer, codeResultats, empreinteComplete, codeComplet, sceller, creerPaquet, lirePaquet, memeContenu, dejaRestauree };
 })();
