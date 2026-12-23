@@ -18,7 +18,13 @@
   /* ---------- Éléments d'écran ---------- */
   const bouton = (texte, act, data = {}, classe = "", props = {}) => h("button", { type: "button", className: classe, data: { act, ...data }, ...props }, texte);
   const lien = (texte, r, classe = "") => bouton(texte, "aller", { r }, classe);
-  const titre = (t, sous, retour) => h("div", { className: "titre" }, retour && lien("‹ " + (retour[1] || "Retour"), retour[0], "retour"), h("h1", {}, t), sous && h("p", { className: "aide" }, sous));
+  /* Repère « ? » : facultatif, jamais ouvert automatiquement. L'aide reste dans le bloc du titre, pour ne déplacer aucun formulaire en cours de saisie. */
+  let lieu = ["accueil"];
+  function titre(t, sous, retour) {
+    const k = Aide.pour(...lieu), ouvert = !!k && ui.aide === k;
+    return h("div", { className: "titre" }, retour && lien("‹ " + (retour[1] || "Retour"), retour[0], "retour"), h("div", { className: "tete" }, h("h1", {}, t), k && h("button", { type: "button", className: "repereAide", id: "aideEcran", data: { act: "aide", page: k }, attrs: { "aria-expanded": String(ouvert), "aria-label": "Aide de cet écran" } }, "?")), sous && h("p", { className: "aide" }, sous), ouvert && panneauAide(k));
+  }
+  const panneauAide = k => { const p = Aide.PAGES[k]; return h("section", { className: "panneauAide", id: "panneauAide", data: { cle: "aide" }, attrs: { "aria-label": "Aide" } }, h("strong", {}, p.titre), h("ul", {}, p.bref.map(x => h("li", {}, x))), h("div", { className: "choix" }, Aide.FORMULAIRES.includes(lieu[0]) ? h("small", {}, "Étapes détaillées : Paramètres, puis Guide d'utilisation. Terminer d'abord votre saisie : changer d'écran l'efface.") : lien("Voir les étapes", "guide." + k, "petit"), bouton("Fermer l'aide", "aide", { page: k }, "petit"))); };
   const carte = (...e) => h("section", { className: "carte" }, ...e);
   const badge = (t, c = "") => h("span", { className: "badge " + c }, t);
   const vide = t => h("p", { className: "vide" }, t);
@@ -132,7 +138,7 @@
           const avec = l => h("div", { data: { cle: a.inscription_id } }, l, ouvert ? panneau(d, st, s) : null);
           if (a.statut === "absent" && !a.arrivee_constatee) return avec(ligne([nomB(r ? "Absent, mais observé : " + r : appelEnErreur(a) ? detail : "Absent à l'appel")], null, badge("ABS", "rouge"), bouton("Arrivé", "arrivee", d, "petit", { ariaLabel: nom + " est arrivé" })));
           return avec(ligne([nomB(detail + (appelEnErreur(a) ? "" : a.arrivee_constatee ? " · retard à régulariser" : a.statut === "retard" ? " · retard " + a.retard_min + " min" : ""))], null, M.RESULTATS.map((v, k) => choix(v, "observer", { ...d, valeur: v }, r === v, "r" + k, nom + " : " + v))));
-        }) : vide(S.appel.length ? "Aucun élève identifiable dans cet appel." : "Aucun élève dans l'appel.")), h("p", { className: "aide" }, "+ réussi seul · ± partiel ou avec aide · − tenté, non réussi · NT non tenté. Sans choix : non observé, jamais compté comme un zéro. Une autre valeur ajoute une observation. Un second appui sur la même valeur retire la dernière et rend la précédente. Toucher un nom ouvre son parcours.")];
+        }) : vide(S.appel.length ? "Aucun élève identifiable dans cet appel." : "Aucun élève dans l'appel.")), h("p", { className: "aide", id: "legende" }, Aide.PAGES.ecrit.bref[0])];
     },
     progression(classe_id) {
       const s = seance(), c = parId("classe", classe_id || (s && s.classe_id)); if (!c) return [titre("Progression du cours"), carte(vide("Choisir une classe."), lien("Mes classes", "classes", "principal large"))];
@@ -141,7 +147,7 @@
     },
     cloture() {
       const s = seance(), f = s.statut === "cloturee", av = compteAVerifier(), r = compteRegul(), p = partieCourante();
-      return [titre(f ? "Séance clôturée" : "Clôturer la séance", f ? "Clôturée à " + heureDe(s.cloturee_le) + "." : "Rien n'est obligatoire : ce qui reste ouvert est conservé.", ["seance", "Ma séance"]), contexte(), noteAppel(),
+      return [titre(f ? "Séance clôturée" : "Clôturer la séance", f ? "Clôturée à " + heureDe(s.cloturee_le) + "." : "Possible même si des éléments restent à compléter : ils sont conservés.", ["seance", "Ma séance"]), contexte(), noteAppel(),
         carte(ligne("Appel", aControler() ? "Incomplet : à contrôler" : av ? pluriel(av, "élève") + " à vérifier" : "Complet", lien("Ouvrir", "appel")), ligne("Retards", r ? pluriel(r, "situation") + " à compléter" : "Rien à compléter", lien("Ouvrir", "retards")), ligne("Progression", p ? p.titre + " : " + (progressionEnErreur(s.classe_id, p.id) ? "à contrôler" : M.PROGRESSIONS[M.statutProgression(B, s.classe_id, p.id)] || "à contrôler") : "Aucun chapitre", lien("Ouvrir", "progression"))),
         f ? bouton("Rouvrir la séance", "rouvrir", {}, "principal large") : bouton("Clôturer la séance", "cloturer", {}, "principal large")];
     },
@@ -173,7 +179,7 @@
         carte(champ("Titre de la partie", h("input", { name: "titre", required: true, maxLength: 200, attrs: { value: p.titre } }))), carte(h("h2", {}, "Introduction"), M.INTRO.map(c => champ(noms[c], h("input", { name: c, maxLength: 500, attrs: { value: v[c] } })))), carte(champ("Problématique", h("textarea", { name: "problematique", rows: 3, maxLength: 1000 }, v.problematique))),
         carte(h("h2", {}, "Idées générales"), h("div", { id: "idees" }, l.map((x, k) => idee(x.phrase_complete, k + 1))), bouton("Ajouter une idée", "ajouterIdee", {}, "large"), bouton("Retirer la dernière idée", "retirerIdee", {}, "large")), h("button", { className: "principal large" }, "Enregistrer la préparation")), h("p", { className: "aide" }, "Si cette préparation a déjà servi en séance, une nouvelle version est créée. Les observations passées gardent l'ancienne.")];
     },
-    parametres: () => [titre("Paramètres"), h("div", { className: "grille" }, tuile("profil", "Profil enseignant", [B.profil_enseignant[0].prenom, B.profil_enseignant[0].nom].filter(Boolean).join(" ") || "À compléter"), tuile("config.annee_scolaire", "Année scolaire", parId("annee_scolaire", B.profil_enseignant[0].annee_id).libelle), Object.entries(CONF).filter(([k]) => k !== "annee_scolaire").map(([k, c]) => tuile("config." + k, c.titre, pluriel(M.vivants(B[k]).filter(x => x.actif !== false).length, "actif").replace(/^(\d+) actif(s?)$/, (_, n, s) => n + " " + (c.f ? "active" : "actif") + s))), tuile("sauvegarde", "Sauvegarde et espaces", espace.libelle), tuile("essais", "Essais et version", "Version " + V.app), tuile("assistance", "Assistance et diagnostic", "Contrôle, rapport, récupération"), tuile(null, "Verrouillage et protection"))],
+    parametres: () => [titre("Paramètres"), h("div", { className: "grille" }, tuile("profil", "Profil enseignant", [B.profil_enseignant[0].prenom, B.profil_enseignant[0].nom].filter(Boolean).join(" ") || "À compléter"), tuile("config.annee_scolaire", "Année scolaire", parId("annee_scolaire", B.profil_enseignant[0].annee_id).libelle), Object.entries(CONF).filter(([k]) => k !== "annee_scolaire").map(([k, c]) => tuile("config." + k, c.titre, pluriel(M.vivants(B[k]).filter(x => x.actif !== false).length, "actif").replace(/^(\d+) actif(s?)$/, (_, n, s) => n + " " + (c.f ? "active" : "actif") + s))), tuile("guide", "Guide d'utilisation", "Une page courte par tâche"), tuile("sauvegarde", "Sauvegarde et espaces", espace.libelle), tuile("essais", "Essais et version", "Version " + V.app), tuile("assistance", "Assistance et diagnostic", "Contrôle, rapport, récupération"), tuile(null, "Verrouillage et protection"))],
     profil() {
       const p = B.profil_enseignant[0], per = M.vivants(B.periode).filter(x => x.annee_id === p.annee_id).sort((a, b) => a.ordre - b.ordre);
       return [titre("Profil enseignant", "Aucun nom réel n'est nécessaire pour les essais.", ["parametres", "Paramètres"]), carte(h("form", { data: { form: "config", table: "profil_enseignant", id: p.id, brouillon: "1", cle: "" + p.revision + per.map(x => x.libelle) } }, ["prenom:Prénom", "nom:Nom", "etablissement:Établissement (facultatif)"].map(x => { const [c, t] = x.split(":"); return champ(t, h("input", { name: c, maxLength: 100, autocomplete: "off", attrs: { value: p[c] } })); }), champ("Période en cours", liste("prPeriode", p.periode_id || "", [["", "Non précisée"], ...per.map(x => [x.id, x.libelle])], "", { name: "periode_id" })), h("button", { className: "principal large" }, "Enregistrer")))];
@@ -184,6 +190,11 @@
       const pret = !c.besoin || c.besoin();
       return [titre(c.titre, c.aide, ["parametres", "Paramètres"]), carte(l.map(x => h("div", { data: { cle: x.id } }, ligne(c.nom(x), c.sous && c.sous(x), "actif" in x ? choix(x.actif ? (c.f ? "Active" : "Actif") : (c.f ? "Inactive" : "Inactif"), "activer", { table, id: x.id, oui: x.actif ? "" : "1" }, x.actif, "r0 petit", c.nom(x) + " : " + (x.actif ? "désactiver" : "activer")) : null, bouton("Modifier", "editer", { table, id: x.id }, "petit"), c.archive ? bouton("Archiver", "archiver", { table, id: x.id, oui: "1" }, "petit") : null), ed && ed.id === x.id ? formulaire(x) : null)), l.length ? null : vide("Aucun élément."),
         c.fixe ? null : ed && !ed.id ? formulaire(null) : pret ? bouton(c.ajout, "editer", { table, id: "" }, "large") : vide(c.manque)), arch.length ? carte(h("h2", {}, "Archives"), arch.map(x => ligne(c.nom(x), null, bouton("Restaurer", "archiver", { table, id: x.id, oui: "" }, "petit")))) : null];
+    },
+    guide(k) {
+      const p = Object.hasOwn(Aide.PAGES, k || "") ? Aide.PAGES[k] : null;
+      if (!p) return [titre("Guide d'utilisation", "Version " + V.app + ". Disponible hors connexion.", ["parametres", "Paramètres"]), Aide.GROUPES.map(([g, l]) => carte(h("h2", {}, g), l.map(x => lien(Aide.PAGES[x].titre, "guide." + x, "large gauche")))), h("p", { className: "aide" }, "Le guide décrit uniquement les fonctions de cette version. Dans un écran, le repère « ? » ouvre une aide courte.")];
+      return [titre(p.titre, null, ["guide", "Guide"]), carte(h("h2", {}, "Étapes"), h("ol", { className: "etapes" }, p.etapes.map(x => h("li", {}, x)))), carte(h("h2", {}, "Exemple"), h("p", {}, p.exemple)), carte(h("h2", {}, "À savoir"), h("ul", { className: "savoir" }, p.bref.map(x => h("li", {}, x)))), p.seance ? h("p", { className: "aide", id: "seanceRequise" }, "Une séance doit être ouverte : la commencer ou la reprendre depuis l'accueil.") : null, lien(p.bouton, p.ecran, "principal large"), k !== "probleme" ? lien("Que faire en cas de problème", "guide.probleme", "large") : null];
     },
     sauvegarde() {
       return [titre("Sauvegarde et espaces", "Chaque espace a ses propres données.", ["parametres", "Paramètres"]), carte(champ("Espace ouvert", liste("espace", espace.id, ui.espaces.map(e => [e.id, e.libelle]), "espace")), h("p", { className: "bilan" }, "Code de toutes les données : ", h("strong", { id: "codeComplet" }, tech.complet)), bouton("Sauvegarder cet espace", "sauver", {}, "principal large", { id: "sauver" }), h("p", { className: "aide" }, "Fichier non chiffré : données fictives uniquement. Vérifier qu'il se trouve bien dans Téléchargements.")),
@@ -246,12 +257,13 @@
     creneau: { titre: "Emploi du temps", aide: "Toutes les semaines. Les semaines A/B et les exceptions viendront plus tard.", nom: x => M.JOURS[x.jour] + ", " + x.debut + " – " + x.fin, sous: x => parId("classe", x.classe_id).nom + " · " + parId("matiere", x.matiere_id).libelle, tri: (a, b) => a.jour - b.jour || (a.debut < b.debut ? -1 : 1), ajout: "Ajouter un créneau", archive: true, besoin: () => classesVivantes().length && actifs("matiere").length, manque: "Créer d'abord une classe et activer une matière.",
       champs: o => [["jour", "Jour", "liste", M.JOURS.slice(1).map((j, i) => [String(i + 1), j])], ["debut", "Début", "time"], ["fin", "Fin", "time"], ["classe_id", "Classe", "liste", classesVivantes().map(c => [c.id, c.nom])], ["matiere_id", "Matière", "liste", actifs("matiere", o.matiere_id)]] }
   };
-  const ESSAIS = [["l2b1_maj", "Mise à jour depuis 0.3.2", "Version " + V.app + ", mêmes espaces, mêmes codes."], ["l2b1_appel", "Appel et retards", "Présent, absent, arrivé, retard de 10 ou 17 minutes."], ["l2b1_annuler", "Annulation dans l'appel", "La dernière modification est annulée."], ["l2b1_tous", "Marquer présents", "Tous les élèves à vérifier, sans toucher aux absents."], ["l2b1_progression", "Progression", "Changer un statut depuis la séance, puis depuis Mes classes."], ["l2b1_ecrit", "Travail écrit", "−, puis ±, puis + ; retrait et annulation."],
-    ["l2b1_recuperation", "Écran de récupération", "Bandeau « ESSAI » toujours visible ; « Terminer l'essai » ramène à l'application."], ["l2b1_copie", "Contrôle et copie des rapports", "Rapport affiché, copié ou sélectionné ; les boutons du bas répondent."], ["l2b1_sauvegarde", "Sauvegarde et restauration", "Même code de toutes les données."], ["l2b1_hors", "Mode avion et redémarrage", "Mêmes codes avant et après."], ["l2b1_ergonomie", "Rapidité en classe", "Appel et saisie aussi rapides qu'avant."]];
+  /* Essais ciblés sur ce qui est nouveau ou modifié, plus un contrôle des données. */
+  const ESSAIS = [["l2b2_maj", "Mise à jour depuis 0.3.5", "Version " + V.app + ", mêmes espaces, mêmes codes."], ["l2b2_guide", "Guide d'utilisation", "Ouvrir deux ou trois pages ; le bouton du bas ouvre le bon écran."], ["l2b2_aide", "Repère « ? »", "S'ouvre et se ferme d'un appui ; jamais ouvert tout seul."], ["l2b2_brouillon", "Saisie en cours protégée", "Dans un retard « Autre », ouvrir puis fermer l'aide : la durée saisie reste."],
+    ["l2b2_ecrit", "Travail écrit", "Légende visible ; saisir, corriger, annuler : aussi rapide qu'avant."], ["l2b2_hors", "Mode avion", "Guide et aide disponibles, mêmes codes."]];
 
   /* ---------- Affichage ---------- */
   const NAV = [["accueil", "⌂", "Accueil"], ["seance", "▣", "Ma séance"], ["analyses", "▥", "Mes analyses"], ["interventions", "◎", "Mes interventions"], ["traiter", "✓", "À traiter"], ["classes", "♟", "Mes classes"], ["ressources", "▤", "Mes ressources"], ["parametres", "⚙", "Paramètres"]];
-  const PARENT = { appel: "seance", retards: "seance", ecrit: "seance", progression: "seance", cloture: "seance", classe: "classes", chapitres: "ressources", chapitre: "ressources", preparation: "ressources", profil: "parametres", config: "parametres", sauvegarde: "parametres", essais: "parametres", assistance: "parametres" };
+  const PARENT = { appel: "seance", retards: "seance", ecrit: "seance", progression: "seance", cloture: "seance", classe: "classes", chapitres: "ressources", chapitre: "ressources", preparation: "ressources", profil: "parametres", config: "parametres", sauvegarde: "parametres", essais: "parametres", assistance: "parametres", guide: "parametres" };
   const AVEC_SEANCE = ["appel", "retards", "ecrit", "cloture"];
   let dernier = "";
   async function lireAppareil() { Object.assign(tech, { installee: matchMedia("(display-mode: standalone)").matches, hors: await pret().catch(() => false), persistant: !!(navigator.storage && navigator.storage.persisted && await navigator.storage.persisted()) }); }
@@ -272,7 +284,7 @@
     if (["progression", "seance", "cloture"].includes(r)) ui.evenements = await Stockage.lireEvenements(espace.id);
     if (r === "assistance") { ui.journal = await Assistance.journal(); ui.espaces = await Stockage.espaces(); }
     if (r === "sauvegarde" || r === "essais") { const t = await Stockage.contenu(espace.id); await lireAppareil(); Object.assign(tech, { resultats: await M.codeResultats(t), complet: await M.codeComplet(t) }); ui.espaces = await Stockage.espaces(); }
-    const cle = espace.id + "|" + r + "|" + (arg || ""), n = h("div", { id: "ecran", data: { cle } }, E[r](arg)); $("version").textContent = "Démo · " + espace.libelle; accorder($("ecran"), n);
+    lieu = [r, arg]; const cle = espace.id + "|" + r + "|" + (arg || ""), n = h("div", { id: "ecran", data: { cle } }, E[r](arg)); $("version").textContent = "Démo · " + espace.libelle; accorder($("ecran"), n);
     const actif = PARENT[r] || r, nav = ([k, g, t], court) => h("button", { type: "button", data: { act: "aller", r: k }, attrs: k === actif ? { "aria-current": "page" } : {} }, h("span", { attrs: { "aria-hidden": "true" } }, g), court || t);
     accorder($("cote"), h("nav", { id: "cote", attrs: { "aria-label": "Espaces" } }, NAV.map(x => nav(x)))); accorder($("bas"), h("nav", { id: "bas", attrs: { "aria-label": "Navigation rapide" } }, nav(NAV[0]), nav(NAV[1], "Séance"), nav(NAV[2], "Analyses"), nav(NAV[4])));
     document.body.dataset.pret = "1";
@@ -296,7 +308,7 @@
   const dernierRetrait = r => r ? r.resultat ? "Retiré. Résultat précédent : " + r.resultat : "Retiré. Élève non observé." : "Déjà pris en compte.";
   const enS = () => ({ seance_id: seance().id });
   const A = {
-    aller: d => aller(d.r),
+    aller: d => aller(d.r), aide: d => { ui.aide = ui.aide === d.page ? null : d.page; rafraichir(); },
     commencer: d => { const c = parId("creneau", d.creneau); geste("Séance", "ouvrirSeance", { classe_id: c.classe_id, matiere_id: c.matiere_id, creneau_id: c.id, jour: aujourdhui() }, "Séance ouverte.", async i => { await choisirSeance(i); location.hash = "seance"; }); },
     reprendre: d => commande({ nom: "Séance", operation: "seance", echec: "non ouverte.", faire: async () => { await choisirSeance(d.seance); location.hash = "seance"; } }),
     quitterSeance: () => commande({ nom: "Séance", operation: "seance", echec: "non quittée.", faire: () => choisirSeance(null) }),
@@ -355,7 +367,8 @@
   document.addEventListener("click", ev => { const b = ev.target.closest("[data-act]"); if (b && !b.disabled) A[b.dataset.act]({ ...b.dataset }, b); });
   document.addEventListener("change", ev => { const e = ev.target, c = e.dataset && e.dataset.change; if (c) C[c](e.value, { ...e.dataset }, e); });
   document.addEventListener("submit", ev => { ev.preventDefault(); const f = ev.target; if (f.dataset.form) F[f.dataset.form]({ ...f.dataset }, val(f), f); });
-  addEventListener("hashchange", () => { ui.autre = null; ui.edition = null; ui.parcours = null; rafraichir(); });
+  document.addEventListener("keydown", ev => { if (ev.key === "Escape" && ui.aide) { ui.aide = null; rafraichir(); } });
+  addEventListener("hashchange", () => { ui.aide = null; ui.autre = null; ui.edition = null; ui.parcours = null; rafraichir(); });
 
   /* ---------- Espaces, sauvegarde, essais ---------- */
   async function ouvrirEspace(e) {
@@ -408,7 +421,7 @@
   async function noterEssais(ajout) { const n = { ...essais, ...ajout }; await Stockage.regler(CLE_ESSAIS, n); essais = n; }
   async function rapport() {
     const t = await Stockage.contenu(espace.id), l = await Stockage.espaces();
-    return ["RAPPORT D'ESSAI — LOT 2B-1, VERSION " + V.app, "Date : " + new Date().toLocaleString("fr-FR"), "Version : " + V.app + " (schéma " + V.schema + ")", "Migration : " + (t.meta.map(x => x.de + "→" + x.vers).join(", ") || "aucune"), "Ouverte comme application : " + (tech.installee ? "oui" : "non"), "Prête hors connexion : " + (tech.hors ? "oui" : "non"), "Stockage protégé : " + (tech.persistant ? "oui" : "non"), "Ouvertures : " + await Stockage.reglage("ouvertures"),
+    return ["RAPPORT D'ESSAI — LOT 2B-2, VERSION " + V.app, "Date : " + new Date().toLocaleString("fr-FR"), "Version : " + V.app + " (schéma " + V.schema + ")", "Migration : " + (t.meta.map(x => x.de + "→" + x.vers).join(", ") || "aucune"), "Ouverte comme application : " + (tech.installee ? "oui" : "non"), "Prête hors connexion : " + (tech.hors ? "oui" : "non"), "Stockage protégé : " + (tech.persistant ? "oui" : "non"), "Ouvertures : " + await Stockage.reglage("ouvertures"),
       "Espace : " + espace.libelle + " (" + l.length + " au total : " + l.map(e => e.libelle).join(", ") + ")", "Contenu : " + t.classe.length + " classes, " + t.eleve.length + " élèves, " + t.partie.length + " parties, " + t.seance.length + " séances, " + t.observation.filter(o => o.resultat).length + " résultats", "Code des résultats : " + await M.codeResultats(t) + " / mémorisé : " + (reference.resultats || "aucun"), "Code de toutes les données : " + await M.codeComplet(t) + " / mémorisé : " + (reference.complet || "aucun"),
       ...ESSAIS.map(([c, x], i) => i + 1 + ". " + x + " : " + (essais[c] || "non fait")), "Autocontrôle de la version " + V.app + " : " + (essais.autocontrole || "non fait"), "Dernier fichier refusé : " + (await Stockage.reglage("dernier_refus") || "aucun"), "Navigateur : " + navigator.userAgent].join("\n");
   }

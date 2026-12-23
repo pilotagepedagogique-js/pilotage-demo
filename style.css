@@ -41,3 +41,6 @@ details{margin:0 0 12px}summary{cursor:pointer;min-height:48px;padding:12px 0;fo
 @media(max-width:350px){.choix button{min-width:42px}.grille{gap:7px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 div.note{margin-bottom:12px}
+.tete{display:flex;justify-content:space-between;align-items:center;gap:10px}.repereAide{flex:none;width:48px;height:48px;padding:0;border-radius:50%;color:var(--bleu);font-size:19px}.repereAide[aria-expanded=true]{background:#e9f1f9;border-color:var(--bleu)}
+.panneauAide{margin-top:10px;padding:12px 14px;background:#f2f7fb;border:1px solid #c6d4e0;border-left:5px solid var(--bleu);border-radius:11px}.panneauAide ul{margin:6px 0 10px}.panneauAide .choix{justify-content:space-between}.panneauAide small{flex:1 1 150px}
+.gauche{text-align:left;font-weight:600}.etapes{margin:0;padding-left:24px}.etapes li,.savoir li{padding:5px 0}.savoir{margin:0;font-size:16px;padding-left:20px;list-style:disc}
