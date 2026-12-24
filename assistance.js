@@ -5,9 +5,9 @@
 const Assistance = (() => {
   const V = self.PP_VERSION, M = Metier;
   /* Seules ces valeurs peuvent entrer dans le journal. Tout le reste devient « autre ». */
-  const OPERATIONS = [...Object.keys(M.gestes), "affichage", "seance", "sauvegarde", "restauration", "espace", "fichier", "autocontrole", "codes", "essai", "rapport", "export_secours", "controle", "demarrage", "service", "page"];
+  const OPERATIONS = [...Object.keys(M.gestes), "affichage", "seance", "sauvegarde", "restauration", "espace", "fichier", "autocontrole", "codes", "sauvegarde_groupee", "restauration_groupee", "releve", "mise_a_niveau", "copies", "autocontrole_complet", "essai", "rapport", "export_secours", "controle", "demarrage", "service", "page"];
   const PHASES = ["action", "affichage"], TYPES = ["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "QuotaExceededError", "InvalidStateError", "UnknownError", "AbortError", "NotFoundError", "DataError", "ConstraintError", "VersionError", "TransactionInactiveError", "NotReadableError", "NotAllowedError", "SecurityError", "TimeoutError"];
-  const CODES = ["aucun", "base_bloquee", "base_plus_recente", "anomalie_avant_migration", "anomalie_apres_migration", "base_absente", "historique_incoherent", "historique_appel_incoherent", "historique_progression_incoherent", "historique_decision_incoherent", "seance_disparue"], SOURCES = ["aucune", ...Object.keys(V.fichiers), "sw.js", "version.js"];
+  const CODES = ["aucun", "base_bloquee", "base_plus_recente", "anomalie_avant_migration", "anomalie_apres_migration", "base_absente", "historique_incoherent", "historique_appel_incoherent", "historique_progression_incoherent", "historique_decision_incoherent", "seance_disparue", "copie_manquante", "copie_depassee", "copie_invalide", "place_insuffisante", "espace_suspendu", "espace_verrouille", "lecture_incomplete", "mise_a_niveau_refusee"], SOURCES = ["aucune", ...Object.keys(V.fichiers), "sw.js", "version.js"];
   const parmi = (l, v, defaut) => l.includes(v) ? v : defaut;
 
   function ligneJournal(operation, phase, e, source, ligne) {
@@ -22,9 +22,9 @@ const Assistance = (() => {
 
   /* ---------- Contrôle d'intégrité, en lecture seule ---------- */
   const tableDe = texte => M.TABLES.find(n => texte.startsWith(n + ",") || texte.endsWith(" : " + n) || texte.includes(" : " + n + ".")) || "coherence";
-  async function controler(e) {
+  async function controler(e, stock = Stockage) {
     const r = { espace: e, etat: "illisible", version: 0, lignes: 0, illisibles: 0, inconnu: false, tables: {}, anomalies: [], parTable: {}, lecture: null };
-    let l; try { l = await Stockage.lireTelQuel(e.id); } catch (x) { console.error(x); return x && x.code_technique === "base_bloquee" ? { ...r, etat: "occupe" } : r; }
+    let l; try { l = await stock.lireTelQuel(e.id); } catch (x) { console.error(x); return x && x.code_technique === "base_bloquee" ? { ...r, etat: "occupe" } : r; }
     if (l.absente) return { ...r, etat: "absent" };
     r.lecture = l; r.version = l.version;
     for (const n of M.TABLES) if (l.tables[n]) { r.tables[n] = l.tables[n].length; r.lignes += l.tables[n].length; }
@@ -32,9 +32,11 @@ const Assistance = (() => {
     if (l.version > V.schema) return { ...r, etat: "plus_recent" };
     try { r.anomalies = M.anomalies(l.tables, l.version); } catch (x) { console.error(x); r.anomalies = ["Contrôle interrompu"]; }
     for (const a of r.anomalies) { const n = tableDe(a); r.parTable[n] = (r.parTable[n] || 0) + 1; }
-    r.etat = r.illisibles || r.inconnu ? "partiel" : r.anomalies.length ? "anomalies" : "sain"; return r;
+    r.etat = r.illisibles || r.inconnu ? "partiel" : r.anomalies.length ? "anomalies" : "sain";
+    /* Contenu cohérent, mais mise à niveau non vérifiée : l'espace est fermé et ne passe jamais pour sain. */
+    if (r.etat === "sain" && await stock.reglage("suspendu|" + e.id)) r.etat = "suspendu"; if (r.etat === "sain" && r.version === V.schema && await stock.reglage("a_verifier|" + e.id)) r.etat = "a_verifier"; return r;
   }
-  const ETATS = { sain: "aucune anomalie", anomalies: "anomalies trouvées", partiel: "lecture incomplète", illisible: "illisible", occupe: "occupé par une autre fenêtre", absent: "base absente", plus_recent: "données d'une version plus récente" };
+  const ETATS = { sain: "aucune anomalie", anomalies: "anomalies trouvées", partiel: "lecture incomplète", illisible: "illisible", occupe: "occupé par une autre fenêtre", absent: "base absente", a_verifier: "mise à niveau écrite, vérification à terminer", suspendu: "fermé, mise à niveau non vérifiée", plus_recent: "données d'une version plus récente" };
 
   /* ---------- Rapport de diagnostic : liste fermée ---------- */
   const CHAMPS = [["Version de l'application", "version", estVersion], ["Empreinte du code", "code", v => /^[0-9a-f]{8}$/.test(v)], ["Schéma attendu", "schema", estNombre], ["Date du rapport", "date", M.estDate], ["Ouvertures", "ouvertures", estNombre], ["Android", "android", estNombre], ["Chrome", "chrome", estNombre],

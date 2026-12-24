@@ -1,8 +1,10 @@
 /* STOCKAGE — seul fichier qui connaît IndexedDB. Une base par espace, plus un registre.
    Les noms « pp_mini_… » sont conservés : ce sont ceux des données déjà présentes sur l'appareil. */
 "use strict";
-const Stockage = (() => {
-  const V = self.PP_VERSION, REGISTRE = "pp_mini_registre", nomBase = id => "pp_mini_espace_" + id;
+/* racine : début du nom de toutes les bases qu'une instance peut atteindre. Une instance d'essai (« pp_essai_… ») n'a donc aucun moyen de nommer une base de travail (« pp_mini_… »), et inversement. */
+const creerStockage = racine => {
+  const ESSAI = /^pp_essai_[0-9a-f]{8}_$/.test(racine); if (!ESSAI && racine !== "pp_mini_") throw new Error("Racine de stockage refusée.");
+  const V = self.PP_VERSION, REGISTRE = racine + "registre", COPIES = racine + "copies", nomBase = id => racine + "espace_" + id;
   const INDEX = {
     observation: { unique_activite_inscription: [["activite_id", "inscription_id"], true], par_activite: ["activite_id", false] }, observation_revision: { par_observation: ["observation_id", false], par_activite: ["activite_id", false] },
     inscription: { unique_classe_numero: [["classe_id", "numero"], true] }, activite: { par_seance: ["seance_id", false], par_modele: ["activite_modele_id", false] }, seance: { par_date: ["date_locale", false] },
@@ -14,26 +16,39 @@ const Stockage = (() => {
   /* Tant qu'une demande abandonnée attend encore, le navigateur ferait attendre les suivantes sans réponse : on les refuse tout de suite. */
   const refuserSiBloquee = nom => { if (bloquees.has(nom)) throw erreur("base_bloquee", OCCUPEE); };
   const OCCUPEE = "Fermer les autres fenêtres de l'application, puis réessayer.";
-  const erreur = Metier.erreurCodee;
+  const erreur = Metier.erreurCodee, DELAI = 8000;
+  /* Une autre fenêtre figée peut faire attendre une ouverture sans aucune réponse du navigateur. Passé ce délai, la demande est abandonnée comme un blocage annoncé. */
   function ouvrir(nom, version, evoluer) {
     if (ouvertes.has(nom)) return ouvertes.get(nom);
     const p = new Promise((ok, ko) => {
       refuserSiBloquee(nom); const q = indexedDB.open(nom, version); let cause, abandonnee = false;
       /* Après un blocage annoncé, la demande est abandonnée : si le navigateur la sert plus tard, elle ne migre rien et se referme. */
-      q.onupgradeneeded = e => { if (abandonnee) return q.transaction.abort(); try { evoluer(q.result, q.transaction, e.oldVersion, x => { cause = x; q.transaction.abort(); }); } catch (x) { cause = x; q.transaction.abort(); } };
-      q.onblocked = () => { abandonnee = true; bloquees.add(nom); ko(erreur("base_bloquee", OCCUPEE)); };
-      q.onerror = () => { bloquees.delete(nom); ko(cause || (q.error && q.error.name === "VersionError" ? erreur("base_plus_recente", "Les données viennent d'une version plus récente de l'application. Rien n'a été modifié.") : q.error)); };
-      q.onsuccess = () => { const d = q.result; if (abandonnee) { bloquees.delete(nom); return d.close(); } d.onversionchange = () => { d.close(); ouvertes.delete(nom); }; d.onclose = () => ouvertes.delete(nom); ok(d); };
+      const garde = setTimeout(() => q.onblocked(), DELAI);
+      q.onupgradeneeded = e => { clearTimeout(garde); if (abandonnee) return q.transaction.abort(); try { evoluer(q.result, q.transaction, e.oldVersion, x => { cause = x; q.transaction.abort(); }); } catch (x) { cause = x; q.transaction.abort(); } };
+      q.onblocked = () => { clearTimeout(garde); abandonnee = true; bloquees.add(nom); ko(erreur("base_bloquee", OCCUPEE)); };
+      q.onerror = () => { clearTimeout(garde); bloquees.delete(nom); ko(cause || (q.error && q.error.name === "VersionError" ? erreur("base_plus_recente", "Les données viennent d'une version plus récente de l'application. Rien n'a été modifié.") : q.error)); };
+      q.onsuccess = () => { clearTimeout(garde); const d = q.result; if (abandonnee) { bloquees.delete(nom); return d.close(); } d.onversionchange = () => { d.close(); ouvertes.delete(nom); }; d.onclose = () => ouvertes.delete(nom); ok(d); };
     });
     ouvertes.set(nom, p); p.catch(() => ouvertes.delete(nom)); return p;
   }
   const registre = () => ouvrir(REGISTRE, 1, d => { d.createObjectStore("espace", { keyPath: "id" }); d.createObjectStore("reglage", { keyPath: "cle" }); });
   /* Reçus : la preuve qu'un formulaire envoyé a bien été enregistré, écrite dans la même transaction que les données. Table technique : ni dans les sauvegardes, ni dans les codes, ni dans les contrôles. */
   const RECUS = "recu_envoi";
+  /* Verrou d'écriture : une ligne de cette même table technique, donc DANS la base de l'espace. Il est lu au début de chaque transaction d'écriture : une connexion déjà ouverte dans une autre fenêtre ne peut pas l'ignorer. */
+  const VERROU = "verrou", verrouille = v => v && erreur("espace_verrouille", v.etat === "suspendu" ? "Cet espace est fermé : sa mise à niveau n'a pas pu être vérifiée. Rien n'a été enregistré." : "La mise à niveau de cet espace n'est pas encore vérifiée. Rien n'a été enregistré. Fermer puis rouvrir l'application.");
+  const verrou = async id => transaction(await espace(id), [RECUS], "readonly", (tx, rendre) => demande(tx.objectStore(RECUS).get(VERROU), v => rendre(v ? v.etat : null)));
+  const oterVerrou = async id => transaction(await espace(id), [RECUS], "readwrite", tx => tx.objectStore(RECUS).delete(VERROU));
   /* Mise à niveau dans une seule transaction : si un contrôle échoue, la base reste telle qu'elle était. */
-  const espace = (id, neuf = false) => ouvrir(nomBase(id), V.schema, (d, tx, ancienne, echouer) => {
+  /* Migrations autorisées : identifiant de l'espace → contenu exact de sa copie de précaution. Sans copie, aucune mise à niveau. */
+  const autorisees = new Map(), brut = (t, schema) => Metier.tablesDe(schema).map(n => n + JSON.stringify(t[n])).join("\n");
+  const espace = async (id, neuf = false) => {
+    const s = !neuf && !ouvertes.has(nomBase(id)) && await reglage("suspendu|" + id); if (s) throw erreur("espace_suspendu", "La mise à niveau de cet espace n'a pas pu être vérifiée. Il est conservé et fermé. " + (s.copie ? "Sa copie de précaution est dans Sauvegarde et espaces." : "Sa copie de précaution est introuvable : utiliser l'export de secours, dans Assistance et diagnostic."));
+    return ouvrirBase(id, neuf);
+  };
+  const ouvrirBase = (id, neuf) => ouvrir(nomBase(id), V.schema, (d, tx, ancienne, echouer) => {
     /* Base disparue : ne pas en recréer une vide sous le même identifiant. */
     if (!ancienne && !neuf) return echouer(erreur("base_absente", "Les données de cet espace n'existent plus sur l'appareil. Rien n'a été créé à leur place : restaurer une sauvegarde."));
+    if (ancienne && !autorisees.has(id)) return echouer(erreur("copie_manquante", "Cet espace attend sa mise à niveau. Fermer puis rouvrir l'application."));
     const lireAvant = ancienne ? Metier.tablesDe(ancienne) : [], t = {};
     for (const n of Metier.tablesDe(V.schema)) {
       const s = d.objectStoreNames.contains(n) ? tx.objectStore(n) : d.createObjectStore(n, { keyPath: n === "meta" ? "cle" : "id" });
@@ -44,10 +59,14 @@ const Stockage = (() => {
     for (const n of lireAvant) tx.objectStore(n).getAll().onsuccess = e => {
       t[n] = e.target.result; if (--reste) return;
       try {
+        /* Les données lues ici, dans la transaction de mise à niveau, doivent être exactement celles de la copie. */
+        if (brut(t, ancienne) !== autorisees.get(id)) throw erreur("copie_depassee", "Les données ont changé pendant la copie de précaution. Rien n'a été modifié.");
         const avant = Metier.anomalies(t, ancienne); if (avant.length) throw erreur("anomalie_avant_migration", "Mise à niveau impossible, données laissées intactes : " + avant[0] + ".");
         Metier.migrer(t, ancienne, V.schema); t.meta.push({ cle: "migration_" + V.schema, de: ancienne, vers: V.schema, date: Metier.maintenant() });
         const apres = Metier.anomalies(t, V.schema); if (apres.length) throw erreur("anomalie_apres_migration", "Mise à niveau impossible, données laissées intactes : " + apres[0] + ".");
         for (const x of Object.keys(t)) for (const l of t[x]) tx.objectStore(x).put(l);
+        /* Posé dans la même transaction que la mise à niveau : aucune fenêtre ne peut écrire tant qu'elle n'est pas vérifiée. */
+        tx.objectStore(RECUS).put({ id: VERROU, etat: "a_verifier" });
       } catch (x) { echouer(x); }
     };
   });
@@ -65,6 +84,8 @@ const Stockage = (() => {
   const lireTout = async (d, tables) => transaction(d, tables, "readonly", (tx, rendre) => { const t = {}; rendre(t); for (const n of tables) demande(tx.objectStore(n).getAll(), v => t[n] = v); });
   const reglage = async cle => transaction(await registre(), ["reglage"], "readonly", (tx, r) => demande(tx.objectStore("reglage").get(cle), v => r(v ? v.valeur : null)));
   const regler = async (cle, valeur) => transaction(await registre(), ["reglage"], "readwrite", tx => tx.objectStore("reglage").put({ cle, valeur }));
+  /* Plusieurs réglages d'un coup : tous écrits, ou aucun. undefined : réglage retiré. */
+  const reglerTout = async o => transaction(await registre(), ["reglage"], "readwrite", tx => { const s = tx.objectStore("reglage"); for (const [cle, valeur] of Object.entries(o)) if (valeur === undefined) s.delete(cle); else s.put({ cle, valeur }); });
   const espaces = async () => (await lireTout(await registre(), ["espace"])).espace.sort((a, b) => a.cree_le < b.cree_le ? -1 : 1);
 
   /* Remplit une base neuve, la contrôle, puis seulement l'inscrit au registre. */
@@ -110,8 +131,8 @@ const Stockage = (() => {
   /* Exécute un geste métier : lecture, règle, contrôle et écriture dans UNE transaction. Tout ou rien. */
   async function executer(id, geste, args = {}, recu = null) {
     const f = Metier.gestes[geste]; if (!f) throw new Error("Geste inconnu.");
-    const tables = [...new Set([...Metier.CONFIG, ...DETAIL, "observation_revision", "evenement_progression", ...Metier.CONNAISSANCES, ...(recu ? [RECUS] : [])])];
-    return transaction(await espace(id), tables, "readwrite", (tx, rendre) => {
+    const tables = [...new Set([...Metier.CONFIG, ...DETAIL, "observation_revision", "evenement_progression", ...Metier.CONNAISSANCES, RECUS])];
+    let applique = false; const r = await transaction(await espace(id), tables, "readwrite", (tx, rendre) => {
       let historique = [], evenements = [], activitesPerdues = [], seancesPerdues = []; const citees = new Set(); const t = {}, lectures = Metier.CONFIG.map(n => [tx.objectStore(n).getAll(), v => t[n] = v]);
       /* Séances d'autres jours citées par des changements de progression : lues pour contrôler l'historique, jamais modifiées. */
       const avecCitees = f => { const l = [...new Set(evenements.map(e => e.seance_id))].filter(i => typeof i === "string" && !t.seance.some(s => s.id === i)); toutes(l.map(i => [tx.objectStore("seance").get(i), v => { if (v) { t.seance.push(v); citees.add(v.id); } }]), f); };
@@ -120,12 +141,14 @@ const Stockage = (() => {
         const numeros = Metier.releverNumeros(t), lot = new Metier.Lot(t); rendre(f(lot, args, { activitesPerdues, seancesPerdues })); Metier.verifierNumeros(numeros, t);
         const pb = Metier.anomalies(partiel(t, lot, citees), V.schema, false); if (pb.length) throw new Error(pb[0] + ".");
         for (const [n, i] of lot.retires) tx.objectStore(n).delete(i); for (const [n, l] of lot.changes.values()) tx.objectStore(n).put(l);
-        if (recu) tx.objectStore(RECUS).put({ id: recu, date: Metier.maintenant() });
+        if (recu) tx.objectStore(RECUS).put({ id: recu, date: Metier.maintenant() }); applique = true;
       };
       const preparation = ["enregistrerPreparation", "actualiserDocuments"].includes(geste);
       if (preparation || geste === "enregistrerDocument" || args.table === "document") for (const n of ["document", "document_version"]) lectures.push([tx.objectStore(n).getAll(), v => t[n] = v]);
       /* Modifier un document demande de savoir quelles préparations le citent, et lesquelles ont servi en séance. */
       if (geste === "enregistrerDocument") for (const n of ["argument", "repere", "activite"]) lectures.push([tx.objectStore(n).getAll(), v => t[n] = v]);
+      /* Verrou posé : la transaction est annulée avant toute écriture. */
+      lectures.push([tx.objectStore(RECUS).get(VERROU), v => { const e = verrouille(v); if (e) throw e; }]);
       toutes(lectures, () => {
         /* Première observation d'un élève : historique de toute l'activité, pour voir aussi les lignes dont l'observation a disparu. */
         if (["observer", "retirerObservation"].includes(geste)) chargerSeance(tx, t, args.seance_id, () => {
@@ -152,6 +175,8 @@ const Stockage = (() => {
         else agir();
       });
     });
+    /* Une transaction terminée sans que la règle ait été appliquée n'est jamais annoncée comme un succès. */
+    if (!applique) throw new Error("Rien n'a été enregistré : recommencer."); return r;
   }
   /* Les tables chargées en partie ne servent pas à juger des liens absents. */
   /* Une ligne déjà abîmée, ni modifiée ni utilisée par ce geste, ne bloque ni les autres élèves, ni les autres classes : le contrôle d'intégrité la signale.
@@ -182,14 +207,26 @@ const Stockage = (() => {
   const oterBrouillon = async (id, brouillon) => transaction(await registre(), ["reglage"], "readwrite", tx => tx.objectStore("reglage").delete(prefixe(id) + brouillon));
   const brouillons = async id => transaction(await registre(), ["reglage"], "readonly", (tx, rendre) => demande(tx.objectStore("reglage").getAll(IDBKeyRange.bound(prefixe(id), prefixe(id) + "\uffff")), l => rendre(l.map(x => x.valeur))));
 
+  /* ---------- Copies de précaution : dans une base à part, jamais retirées sans accord ---------- */
+  const copies = () => ouvrir(COPIES, 1, d => { d.createObjectStore("copie", { keyPath: "id" }); d.createObjectStore("texte", { keyPath: "id" }); });
+  const poserCopie = async (fiche, texte) => transaction(await copies(), ["copie", "texte"], "readwrite", tx => { tx.objectStore("copie").put(fiche); tx.objectStore("texte").put({ id: fiche.id, texte }); });
+  const lireCopies = async () => (await lireTout(await copies(), ["copie"])).copie.sort((a, b) => a.date < b.date ? -1 : 1);
+  const lireCopie = async id => transaction(await copies(), ["texte"], "readonly", (tx, rendre) => demande(tx.objectStore("texte").get(id), v => rendre(v ? v.texte : null)));
+  const oterCopies = async ids => transaction(await copies(), ["copie", "texte"], "readwrite", tx => { for (const i of ids) { tx.objectStore("copie").delete(i); tx.objectStore("texte").delete(i); } });
+  /* Met un espace à niveau. t : tables copiées juste avant. La mise à niveau échoue si la base ne contient plus exactement cela. */
+  async function mettreANiveau(id, t, schema) { autorisees.set(id, brut(t, schema)); try { return await contenu(id); } finally { autorisees.delete(id); } }
+  /* Le verrou est posé dans la base avant le réglage : une autre fenêtre déjà ouverte est arrêtée, elle aussi. Base impossible à écrire : le réglage suffit à empêcher toute nouvelle ouverture. */
+  const suspendre = async (id, motif) => { try { await transaction(await ouvrirBase(id, false), [RECUS], "readwrite", tx => tx.objectStore(RECUS).put({ id: VERROU, etat: "suspendu" })); } catch (e) { console.error(e); } await regler("suspendu|" + id, motif); const p = ouvertes.get(nomBase(id)); if (p) { ouvertes.delete(nomBase(id)); (await p).close(); } };
+
   /* ---------- Assistance : lecture seule, sans mise à niveau ---------- */
   /* Ouvre une base dans sa version actuelle. Une base absente n'est pas créée. */
   const ouvrirTelleQuelle = nom => new Promise((ok, ko) => {
-    refuserSiBloquee(nom); const q = indexedDB.open(nom); let absente = false, abandonnee = false;
-    q.onupgradeneeded = () => { absente = !abandonnee; q.transaction.abort(); }; q.onblocked = () => { abandonnee = true; bloquees.add(nom); ko(erreur("base_bloquee", OCCUPEE)); }; q.onerror = () => { bloquees.delete(nom); if (absente) ok(null); else ko(q.error); };
-    q.onsuccess = () => { if (abandonnee) { bloquees.delete(nom); return q.result.close(); } q.result.onversionchange = () => q.result.close(); ok(q.result); };
+    refuserSiBloquee(nom); const q = indexedDB.open(nom); let absente = false, abandonnee = false; const garde = setTimeout(() => q.onblocked(), DELAI);
+    q.onupgradeneeded = () => { clearTimeout(garde); absente = !abandonnee; q.transaction.abort(); }; q.onblocked = () => { clearTimeout(garde); abandonnee = true; bloquees.add(nom); ko(erreur("base_bloquee", OCCUPEE)); }; q.onerror = () => { clearTimeout(garde); bloquees.delete(nom); if (absente) ok(null); else ko(q.error); };
+    q.onsuccess = () => { clearTimeout(garde); if (abandonnee) { bloquees.delete(nom); return q.result.close(); } q.result.onversionchange = () => q.result.close(); ok(q.result); };
   });
   const lireUn = (d, n, f) => new Promise((ok, ko) => { try { const q = f(d.transaction(n, "readonly").objectStore(n)); q.onsuccess = () => ok(q.result); q.onerror = e => { e.preventDefault(); ko(q.error); }; } catch (e) { ko(e); } });
+  const versionDe = async id => { const d = await ouvrirTelleQuelle(nomBase(id)); if (!d) return 0; const v = d.version; d.close(); return v; };
   /* Lit tout ce qui peut l'être. illisibles : nombre de lignes perdues par table, ou null si leur nombre est inconnu. */
   async function lireTelQuel(id) {
     const d = await ouvrirTelleQuelle(nomBase(id)); if (!d) return { absente: true, instant_unique: true, version: 0, tables: {}, illisibles: {} };
@@ -209,7 +246,23 @@ const Stockage = (() => {
     } finally { d.close(); }
     return r;
   }
+  /* ---------- Réservé aux instances d'essai ---------- */
+  /* Écrit un espace dans un ancien schéma, comme l'aurait laissé une ancienne version. */
+  async function poserAncienne(libelle, tables, schema) {
+    const e = { id: Metier.id(), libelle, cree_le: Metier.maintenant() };
+    const d = await ouvrir(nomBase(e.id), schema, d => { for (const n of Metier.tablesDe(schema)) d.createObjectStore(n, { keyPath: n === "meta" ? "cle" : "id" }); });
+    await transaction(d, Metier.tablesDe(schema), "readwrite", tx => { for (const n of Metier.tablesDe(schema)) for (const l of tables[n] || []) tx.objectStore(n).add(l); }); ouvertes.delete(nomBase(e.id)); d.close();
+    await transaction(await registre(), ["espace"], "readwrite", tx => tx.objectStore("espace").add(e)); return e;
+  }
+  async function detruire() { for (const p of ouvertes.values()) try { (await p).close(); } catch { /* jamais ouverte */ } ouvertes.clear(); }
   /* Journal technique : dans le registre, hors des espaces. Les plus anciennes lignes disparaissent au-delà de 50. */
   const noterErreur = async ligne => transaction(await registre(), ["reglage"], "readwrite", tx => { const s = tx.objectStore("reglage"); demande(s.get("journal_technique"), v => s.put({ cle: "journal_technique", valeur: [...(v ? v.valeur : []), ligne].slice(-50) })); });
-  return { reglage, regler, espaces, creerEspace, contenu, lireBase, lireSeance, lireHistorique, lireEvenements, lireConnaissances, recus, oterRecus, brouillons, poserBrouillon, oterBrouillon, lireTelQuel, noterErreur, executer };
-})();
+  return { reglage, regler, reglerTout, espaces, creerEspace, contenu, lireBase, lireSeance, lireHistorique, lireEvenements, lireConnaissances, recus, oterRecus, brouillons, poserBrouillon, oterBrouillon, lireTelQuel, noterErreur, executer,
+    racine, verrou, oterVerrou, versionDe, mettreANiveau, suspendre, poserCopie, lireCopies, lireCopie, oterCopies, ...(ESSAI ? { poserAncienne, detruire } : {}) };
+};
+/* Efface les bases laissées par un autocontrôle interrompu. Seuls les noms « pp_essai_… » sont concernés. */
+creerStockage.nettoyer = async () => {
+  if (!indexedDB.databases) return; for (const { name } of await indexedDB.databases()) if (/^pp_essai_[0-9a-f]{8}_/.test(name || "")) await new Promise(r => { const q = indexedDB.deleteDatabase(name); q.onsuccess = q.onerror = r; q.onblocked = () => setTimeout(r, 1000); });
+};
+/* Dans un cadre, l'application ne travaille QUE sur des bases d'essai : sans adresse d'essai valide, elle ne démarre pas. Ouverte seule, elle ne travaille que sur les bases normales, quelle que soit l'adresse. */
+const Stockage = creerStockage((() => { if (window.parent === window) return "pp_mini_"; const m = /^\?essai=([0-9a-f]{8})$/.exec(location.search); if (!m) throw new Error("Application ouverte dans un cadre sans adresse d'essai."); return "pp_essai_" + m[1] + "_"; })());

@@ -53,7 +53,7 @@ const Interface = (() => {
     });
   }
   async function service(actualiser) {
-    if (!("serviceWorker" in navigator) || !location.protocol.startsWith("http")) return;
+    if (Stockage.racine !== "pp_mini_" || !("serviceWorker" in navigator) || !location.protocol.startsWith("http")) return;
     let avait = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener("controllerchange", () => { if (avait) file.then(() => location.reload()); else { avait = true; actualiser(); } });
     const r = enregistrement = await navigator.serviceWorker.register("sw.js", { updateViaCache: "none" });
@@ -65,6 +65,14 @@ const Interface = (() => {
     try { await enregistrement.update(); if (!enregistrement.installing && !enregistrement.waiting) etatMaj.texte = "Aucune nouvelle version trouvée. Version actuelle : " + self.PP_VERSION.app + "."; } catch { etatMaj.texte = "Recherche impossible : connexion nécessaire."; }
     montrerMaj();
   }
-  $("activer").onclick = () => { $("activer").disabled = true; $("activer").textContent = "Mise à jour en cours…"; file.then(() => attente && attente.postMessage("activer")); };
-  return { $, noeud, accorder, message, alerter, commande, service, chercherMaj, pret, etatMaj, definirAffichage: f => { afficher = f; } };
+  /* Avant de changer de version, la version en place relève les codes de tous les espaces. Si le relevé échoue, un second appui permet de continuer sans lui. */
+  let avantMaj = async () => {}, sansReleve = false;
+  $("activer").onclick = () => {
+    const b = $("activer"); b.disabled = true; b.textContent = "Relevé des codes…";
+    file = file.then(async () => {
+      if (!sansReleve) try { await avantMaj((i, n) => { b.textContent = "Relevé des codes : espace " + i + " sur " + n; }); } catch (e) { console.error(e); await Assistance.noter("releve", "action", e); sansReleve = true; b.disabled = false; b.textContent = "Mettre à jour sans relevé"; alerter("Relevé des codes impossible : " + (e && e.message || e) + " La mise à jour n'a pas commencé."); return; }
+      b.textContent = "Mise à jour en cours…"; if (attente) attente.postMessage("activer");
+    });
+  };
+  return { $, noeud, accorder, message, alerter, commande, service, chercherMaj, pret, etatMaj, definirAvantMaj: f => { avantMaj = f; }, definirAffichage: f => { afficher = f; } };
 })();

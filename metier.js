@@ -664,13 +664,13 @@ const Metier = (() => {
   }
   async function creerPaquet(t, version, libelle) {
     return sceller({ format: FORMAT, version_format: VERSION_FORMAT, paquet_id: id(), cree_le: maintenant(), version_application: version.app, version_schema: version.schema,
-      espace: libelle, mode: "demo", decompte: Object.fromEntries(TABLES.map(n => [n, t[n].length])), chiffre: false }, JSON.stringify(t));
+      espace: libelle, mode: "demo", decompte: Object.fromEntries(tablesDe(version.schema).map(n => [n, t[n].length])), chiffre: false }, JSON.stringify(t));
   }
   const reglesManifeste = schema => ({ format: parmi(FORMAT), version_format: parmi(1, 2), paquet_id: estUuid, cree_le: estDate, version_application: v => typeof v === "string" && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v),
     version_schema: estEntier, espace: texteEntre(1, 100), mode: parmi("demo"), decompte: v => !ecart(v, Object.fromEntries(tablesDe(schema).map(n => [n, x => Number.isSafeInteger(x) && x >= 0]))), empreinte_sha256: estEmpreinte, chiffre: parmi(false) });
   /* Lit et valide entièrement un paquet AVANT toute écriture. */
-  async function lirePaquet(texte, version) {
-    if (typeof texte !== "string" || texte.length > TAILLE_MAX) throw new Error("Fichier trop volumineux.");
+  async function lirePaquet(texte, version, max = TAILLE_MAX) {
+    if (typeof texte !== "string" || texte.length > max) throw new Error("Fichier trop volumineux.");
     let p, t, origine = null; try { p = JSON.parse(texte); } catch { throw new Error(texte.trim() ? "Fichier illisible ou incomplet." : "Fichier vide : il n'est peut-être pas encore téléchargé sur l'appareil."); }
     const m = p && p.manifeste;
     if (estObjet(p) && p.format === FORMAT_SECOURS) throw new Error("Ce fichier est un export de secours, pas une sauvegarde. Il ne peut pas être restauré : le conserver en privé et choisir une sauvegarde.");

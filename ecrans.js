@@ -1,10 +1,10 @@
 /* ÉCRANS — affichage de chaque espace et gestes associés. Aucune règle métier ni accès direct à la base. */
 "use strict";
 (() => {
-  const V = self.PP_VERSION, M = Metier, { $, noeud: h, accorder, message, alerter, commande, service, chercherMaj, pret, etatMaj, definirAffichage } = Interface;
+  const V = self.PP_VERSION, M = Metier, { $, noeud: h, accorder, message, alerter, commande, service, chercherMaj, pret, etatMaj, definirAvantMaj, definirAffichage } = Interface;
   /* Les résultats d'essais appartiennent à une version : ceux des versions précédentes ne sont jamais repris. */
   const CLE_ESSAIS = "essais_" + V.app;
-  let espace, B, S = null, reference = {}, essais = {}, paquet = null, invite = null, ui = {}, tech = {};
+  let espace, B, S = null, reference = {}, essais = {}, paquet = null, invite = null, ui = {}, tech = {}, groupe = null;
   const parId = (n, i) => B[n].find(x => x.id === i), nomSeul = i => { const e = parId("eleve", parId("inscription", i).eleve_id); return e.prenom + " " + e.nom; };
   /* Le numéro fixe n'est montré que si deux élèves de la classe portent le même nom, sans tenir compte des accents ni des majuscules. */
   const net = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
@@ -13,7 +13,8 @@
   const dateLongue = j => { const [a, m, d] = j.split("-").map(Number); return new Date(a, m - 1, d).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }); };
   const heureDe = iso => new Date(iso).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
   const pluriel = (n, mot) => n + " " + mot + (n > 1 ? "s" : ""), aujourdhui = () => M.dateLocale();
-  const route = () => (location.hash.slice(1) || "accueil").split("."), aller = r => { if (location.hash === "#" + r) return rafraichir(); location.hash = r; };
+  const route = () => (location.hash.slice(1) || "accueil").split("."), /* Dans le cadre de l'autocontrôle, aucune étape n'est ajoutée à l'historique : le bouton Retour du téléphone garde son effet. */
+    naviguer = r => { if (Stockage.racine === "pp_mini_") location.hash = r; else location.replace("#" + r); }, aller = r => { if (location.hash === "#" + r) return rafraichir(); naviguer(r); };
 
   /* ---------- Éléments d'écran ---------- */
   const bouton = (texte, act, data = {}, classe = "", props = {}) => h("button", { type: "button", className: classe, data: { act, ...data }, ...props }, texte);
@@ -252,8 +253,8 @@
       return [titre(p.titre, null, ["guide", "Guide"]), carte(h("h2", {}, "Étapes"), h("ol", { className: "etapes" }, p.etapes.map(x => h("li", {}, x)))), carte(h("h2", {}, "Exemple"), h("p", {}, p.exemple)), carte(h("h2", {}, "À savoir"), h("ul", { className: "savoir" }, p.bref.map(x => h("li", {}, x)))), p.seance ? h("p", { className: "aide", id: "seanceRequise" }, "Une séance doit être ouverte : la commencer ou la reprendre depuis l'accueil.") : null, lien(p.bouton, p.ecran, "principal large"), k !== "probleme" ? lien("Que faire en cas de problème", "guide.probleme", "large") : null];
     },
     sauvegarde() {
-      return [titre("Sauvegarde et espaces", "Chaque espace a ses propres données.", ["parametres", "Paramètres"]), carte(champ("Espace ouvert", liste("espace", espace.id, ui.espaces.map(e => [e.id, e.libelle]), "espace")), h("p", { className: "bilan" }, "Code de toutes les données : ", h("strong", { id: "codeComplet" }, tech.complet)), bouton("Sauvegarder cet espace", "sauver", {}, "principal large", { id: "sauver" }), h("p", { className: "aide" }, "Fichier non chiffré : données fictives uniquement. Vérifier qu'il se trouve bien dans Téléchargements.")),
-        carte(h("h2", {}, "Restaurer"), choixFichier()), carteCreer()];
+      return [titre("Sauvegarde et espaces", "Chaque espace a ses propres données.", ["parametres", "Paramètres"]), carte(champ("Espace ouvert", liste("espace", espace.id, ui.espaces.map(e => [e.id, e.libelle]), "espace")), h("p", { className: "bilan" }, "Code de toutes les données : ", h("strong", { id: "codeComplet" }, tech.complet)), bouton("Sauvegarder cet espace", "sauver", {}, "principal large", { id: "sauver" }), bouton("Sauvegarder tous les espaces (" + ui.espaces.length + ")", "sauverTout", {}, "large", { id: "sauverTout" }), h("p", { className: "aide" }, "Fichier non chiffré : données fictives uniquement. Vérifier qu'il se trouve bien dans Téléchargements.")),
+        carte(h("h2", {}, "Restaurer"), choixFichier()), carteCopies(), carteCreer()];
     },
     assistance() {
       const c = ui.controles, j = ui.journal || [];
@@ -265,17 +266,32 @@
     },
     /* Affiché quand aucun espace n'est ouvert : tout reste possible sans rien effacer. */
     recuperation() {
-      return [carte(h("h2", {}, "Restaurer une sauvegarde"), h("p", {}, "Un nouvel espace est créé. L'espace qui ne s'ouvre pas est conservé."), choixFichier()), carteCreer(), carteSecours(ui.espaces || []), carteRapport()];
+      return [carte(h("h2", {}, "Restaurer une sauvegarde"), h("p", {}, "Un nouvel espace est créé. L'espace qui ne s'ouvre pas est conservé."), choixFichier()), carteCopies(), carteCreer(), carteSecours(ui.espaces || []), carteRapport()];
     },
     essais() {
       const l = [[tech.installee, "Ouverte comme application", "Ouverte dans le navigateur"], [tech.hors, "Prête hors connexion", "Pas encore prête hors connexion"], [tech.persistant, "Stockage protégé par Chrome", "Stockage non protégé par Chrome"]];
       const cmp = (r, c) => !r ? "Aucun code mémorisé" : r === c ? "✓ Identique au code mémorisé (" + r + ")" : "Différent du code mémorisé (" + r + ")", cl = (r, c) => "comparaison " + (!r ? "" : r === c ? "bon" : "attention");
       return [titre("Essais et version", "Version " + V.app + " · schéma " + V.schema, ["parametres", "Paramètres"]), carte(h("h2", {}, "Mise à jour"), h("p", { id: "etatMaj", attrs: { role: "status" } }, etatMaj.texte || "Aucune recherche effectuée."), bouton("Rechercher une mise à jour", "chercher", {}, "large", { id: "chercher" }), invite && !tech.installee ? bouton("Installer l'application", "installer", {}, "principal large") : null, h("ul", {}, l.map(([ok, a, b]) => h("li", { className: ok ? "bon" : "attention" }, ok ? "✓ " + a : "○ " + b)))),
         carte(h("h2", {}, "Codes de contrôle"), h("p", {}, "Résultats du travail écrit"), h("div", { className: "code", id: "code" }, tech.resultats), h("p", { className: cl(reference.resultats, tech.resultats), id: "comparaison" }, cmp(reference.resultats, tech.resultats)), h("p", {}, "Toutes les données"), h("div", { className: "code" }, tech.complet), h("p", { className: cl(reference.complet, tech.complet) }, cmp(reference.complet, tech.complet)), bouton("Mémoriser ces codes", "memoriser", {}, "principal large", { id: "memoriser" })),
-        carte(h("h2", {}, "Essais sur l'appareil"), ESSAIS.map(([c, t, d], i) => h("div", { className: "bloc" }, h("strong", {}, i + 1 + ". " + t), h("small", {}, d), h("div", { className: "choix" }, ["Réussi", "Échec"].map((r, k) => choix(r, "essai", { essai: c, res: r }, essais[c] === r, k ? "r2 petit" : "r0 petit"))))), bouton("Essayer l'écran de récupération", "simuler", {}, "large", { id: "simuler" }), bouton("Autocontrôle des fichiers abîmés", "auto", {}, "large", { id: "auto" }), h("ul", { id: "autoResultat" }, (ui.auto || []).map(([t, ok]) => h("li", { className: ok ? "bon" : "erreur" }, (ok ? "✓ " : "✗ ") + t))), bouton("Copier le rapport", "copier", {}, "principal large", { id: "copier" }), ui.rapport ? h("textarea", { id: "rapport", rows: 14, readOnly: true, attrs: { "aria-label": "Rapport" } }, ui.rapport) : null, ui.rapport ? bouton("Sélectionner tout le texte", "selectionner", { cible: "rapport" }, "large") : null)];
+        carteMaj(), carteAutocontrole(),
+        carte(h("h2", {}, "À vérifier à la main"), h("p", { className: "aide" }, "Ce qu'un programme ne peut pas vérifier à votre place. Environ 5 minutes."), ESSAIS.map(([c, t, d], i) => h("div", { className: "bloc" }, h("strong", {}, i + 1 + ". " + t), h("small", {}, d), h("div", { className: "choix" }, ["Réussi", "Échec"].map((r, k) => choix(r, "essai", { essai: c, res: r }, essais[c] === r, k ? "r2 petit" : "r0 petit"))))), bouton("Essayer l'écran de récupération", "simuler", {}, "large", { id: "simuler" }), bouton("Autocontrôle des fichiers abîmés", "auto", {}, "large", { id: "auto" }), h("ul", { id: "autoResultat" }, (ui.auto || []).map(([t, ok]) => h("li", { className: ok ? "bon" : "erreur" }, (ok ? "✓ " : "✗ ") + t))), bouton("Copier le rapport", "copier", {}, "principal large", { id: "copier" }), ui.rapport ? h("textarea", { id: "rapport", rows: 14, readOnly: true, attrs: { "aria-label": "Rapport" } }, ui.rapport) : null, ui.rapport ? bouton("Sélectionner tout le texte", "selectionner", { cible: "rapport" }, "large") : null)];
     }
   };
-  const choixFichier = () => [h("label", { className: "bouton" }, "Choisir une sauvegarde", h("input", { id: "fichier", type: "file", data: { change: "fichier" } })), paquet ? h("div", { className: "apercu", id: "apercu" }, paquet.lignes.map((l, i) => h("p", {}, i ? l : h("strong", {}, l))), bouton(paquet.deja ? "Ouvrir cet espace" : "Restaurer dans un nouvel espace", "restaurer", {}, "principal large", { id: "restaurer" })) : null];
+  const choixFichier = () => [h("label", { className: "bouton" }, "Choisir une sauvegarde", h("input", { id: "fichier", type: "file", data: { change: "fichier" } })), paquet ? h("div", { className: "apercu", id: "apercu" }, paquet.lignes.map((l, i) => h("p", {}, i ? l : h("strong", {}, l))), bouton(paquet.deja ? "Ouvrir cet espace" : "Restaurer dans un nouvel espace", "restaurer", {}, "principal large", { id: "restaurer" })) : null, groupe ? apercuGroupe() : null];
+  const apercuGroupe = () => { const l = groupe.lignes, reste = l.filter(x => x.etat === "pret"); return h("div", { className: "apercu", id: "apercuGroupe" }, h("p", {}, h("strong", {}, "Sauvegarde groupée")), h("p", {}, "Créée le " + new Date(groupe.cree_le).toLocaleString("fr-FR") + ", version " + groupe.version + ", " + pluriel(l.length, "espace") + "."), groupe.absents.length ? h("p", { className: "attention" }, "Absents de ce fichier : " + groupe.absents.map(x => x.espace).join(", ") + ".") : null,
+    l.map((x, i) => ligne(x.espace, { pret: x.detail, deja: "Déjà présent, contenu identique", fait: "Restauré dans « " + x.nouveau + " »", refuse: "Non restaurable : " + x.cause }[x.etat], x.etat === "pret" ? bouton("Restaurer", "restaurerDuGroupe", { numero: i }, "petit", { ariaLabel: "Restaurer " + x.espace }) : null)), reste.length > 1 ? bouton("Restaurer les " + reste.length + " espaces", "restaurerDuGroupe", {}, "principal large", { id: "restaurerTout" }) : null, h("p", { className: "aide" }, "Chaque restauration crée un nouvel espace. Rien n'est remplacé.")); };
+  /* Copies faites par l'application avant une mise à niveau. Elles restent jusqu'à une demande explicite, confirmée. */
+  const carteCopies = () => { const l = ui.copies || []; return l.length ? h("section", { className: "carte", id: "copies" }, h("h2", {}, "Copies de précaution"), h("p", {}, pluriel(l.length, "copie") + " faite" + (l.length > 1 ? "s" : "") + " avant une mise à niveau, " + Math.max(1, Math.round(l.reduce((n, x) => n + x.taille, 0) / 1e6)) + " Mo environ. Elles sont sur cet appareil seulement."),
+    l.map(x => ligne(x.libelle, "Du " + new Date(x.date).toLocaleString("fr-FR") + ", schéma " + x.schema, bouton("Restaurer", "restaurerCopie", { copie: x.id }, "petit", { ariaLabel: "Restaurer la copie de " + x.libelle }), bouton("Fichier", "exporterCopie", { copie: x.id }, "petit", { ariaLabel: "Enregistrer la copie de " + x.libelle + " dans un fichier" }))), ui.effacerCopies ? h("div", { className: "note" }, h("p", {}, "Effacer définitivement ces copies ? Les espaces ne sont pas touchés. Vérifier d'abord que chaque espace s'ouvre bien."), h("div", { className: "choix" }, bouton("Effacer les copies", "effacerCopies", { oui: "1" }, "petit"), bouton("Les garder", "effacerCopies", { non: "1" }, "principal"))) : bouton("Effacer ces copies…", "effacerCopies", {}, "large")) : null; };
+  const carteMaj = () => {
+    const { rapport: r, termine } = ui.maj || {}; if (!r && termine) return null; const v = r && Maintenance.verdict(r), k = r && Maintenance.NIVEAUX[v].charAt(0) + Maintenance.NIVEAUX[v].slice(1).toLowerCase();
+    const TEXTES = { conservee: ["bon", "✓ " + k + ". Tous les espaces sont en ordre, codes identiques avant et après."], integre: ["bon", "✓ " + k + ". Aucune anomalie. C'est la première mise à jour contrôlée : la version précédente ne relevait pas encore les codes, il n'y a donc rien à comparer."], non_demontree: ["attention", "○ " + k + " pour un espace au moins. Aucune anomalie trouvée, mais la preuve manque. Copier le rapport."], attente: ["attention", "○ " + k + ". Un espace attend encore : fermer les autres fenêtres, puis rouvrir l'application."], anomalie: ["erreur", "✗ " + k + ". Ne rien effacer, copier le rapport."] };
+    const [classe, texte] = termine ? TEXTES[v] : ["erreur", "✗ Le contrôle de cette version n'est pas terminé. Fermer puis rouvrir l'application."];
+    return h("section", { className: "carte", id: "carteMaj" }, h("h2", {}, "Contrôle après la mise à jour"), h("p", { className: classe }, texte), r ? h("details", { className: "pli", data: { cle: "detailMaj" } }, h("summary", {}, "Version " + r.version + ", " + new Date(r.date).toLocaleString("fr-FR")), h("ul", { id: "detailMaj" }, Maintenance.rediger(r).slice(1).map(t => h("li", {}, t.trim())))) : null);
+  };
+  const LISTES = [["reussi", "Réussis", "bon", "✓ "], ["echec", "Échoués", "erreur", "✗ "]];
+  const carteAutocontrole = () => { const r = ui.autocontrole; return h("section", { className: "carte", id: "carteAutocontrole" }, h("h2", {}, "Autocontrôle complet"), h("p", {}, "Essaie l'application sur cet appareil, avec des données fictives placées à part. Vos espaces ne sont pas modifiés. Fonctionne sans réseau. Garder l'écran allumé."), bouton("Lancer l'autocontrôle complet", "autocontroleComplet", {}, "principal large", { id: "autocontroleComplet" }),
+    r ? [h("p", { id: "verdict", className: r.echecs ? "erreur" : "bon" }, r.echecs ? "✗ " + pluriel(r.echecs, "échec") + " sur " + r.total + " contrôles" : "✓ " + r.total + " contrôles réussis"), h("small", {}, "Le " + new Date(r.date).toLocaleString("fr-FR") + (r.reseau ? "" : ", sans réseau")), LISTES.map(([k, t, c, s]) => { const l = r.lignes.filter(x => x.ok === (k === "reussi")); return l.length ? h("details", { className: "pli", open: k === "echec", data: { cle: "auto" + k } }, h("summary", {}, t + " : " + l.length), h("ul", {}, l.map(x => h("li", { className: c }, s + x.theme + " : " + x.nom)))) : null; }), h("details", { className: "pli", data: { cle: "autotemps" } }, h("summary", {}, "Temps mesurés"), h("ul", {}, r.temps.map(([t, v]) => h("li", {}, t + " : " + v + " ms")))) ] : null); };
   const carteCreer = () => carte(h("h2", {}, "Créer un espace d'essai"), h("div", { className: "champ" }, Object.entries(M.JEUX).map(([k, j]) => bouton(j[0], "creerEspace", { jeu: k }, "large"))));
   const etatEspace = r => h("div", { className: "bloc" }, h("strong", {}, r.espace.libelle), h("p", { className: r.etat === "sain" ? "bon" : "erreur" }, (r.etat === "sain" ? "✓ " : "✗ ") + pluriel(r.lignes, "ligne") + ", " + Assistance.ETATS[r.etat]), r.etat === "sain" && r.version < V.schema ? h("small", {}, "Schéma " + r.version + " : mise à niveau à la prochaine ouverture.") : null,
     r.illisibles || r.inconnu ? h("small", {}, r.inconnu ? "Des lignes sont illisibles, leur nombre est inconnu." : pluriel(r.illisibles, "ligne") + " illisible" + (r.illisibles > 1 ? "s" : "") + ".") : null, r.anomalies.length ? h("ul", {}, [...new Set(r.anomalies)].slice(0, 5).map(a => h("li", {}, a))) : null);
@@ -375,16 +391,15 @@
     creneau: { titre: "Emploi du temps", aide: "Toutes les semaines. Les semaines A/B et les exceptions viendront plus tard.", nom: x => M.JOURS[x.jour] + ", " + x.debut + " – " + x.fin, sous: x => parId("classe", x.classe_id).nom + " · " + parId("matiere", x.matiere_id).libelle, tri: (a, b) => a.jour - b.jour || (a.debut < b.debut ? -1 : 1), ajout: "Ajouter un créneau", archive: true, besoin: () => classesVivantes().length && actifs("matiere").length, manque: "Créer d'abord une classe et activer une matière.",
       champs: o => [["jour", "Jour", "liste", M.JOURS.slice(1).map((j, i) => [String(i + 1), j])], ["debut", "Début", "time"], ["fin", "Fin", "time"], ["classe_id", "Classe", "liste", classesVivantes().map(c => [c.id, c.nom])], ["matiere_id", "Matière", "liste", actifs("matiere", o.matiere_id)]] }
   };
-  /* Campagne complète : le schéma des données change. */
-  const ESSAIS = [["l2b3_maj", "Mise à jour depuis 0.3.7", "Version " + V.app + ", schéma 5, mêmes espaces, les deux codes identiques dans l'espace noté avant."], ["l2b3_controle", "Contrôle des espaces", "Ouvrir chaque espace une fois, puis Assistance : aucune anomalie."],
-    ["l2b3_preparation", "Préparation", "Ajouter deux arguments, des mots-clés et une conclusion, enregistrer : tout se retrouve dans « Voir »."], ["l2b3_version", "Version utilisée en séance", "Observer un élève, puis modifier la préparation : une nouvelle version est créée, l'ancienne reste consultable."],
-    ["l2b3_documents", "Documents", "Créer un document, le rattacher à un argument, le retrouver dans « Rattaché à »."], ["l2b3_annee", "Vue de l'année", "Problématiques et idées visibles pour une classe, puis pour un niveau."], ["l2b3_retenue", "Non retenue", "Ne pas retenir une partie, puis la réintégrer : son statut est le même qu'avant."],
-    ["l2b3_brouillon", "Saisie non enregistrée", "Écrire dans une préparation, quitter l'application, revenir : « Reprendre » rend le texte."], ["l2b3_abandon", "Abandonner une saisie", "« Abandonner » affiche les données enregistrées, sans changement."], ["l2b3_seance", "Une séance complète", "Appel, travail écrit, retard, progression, clôture : aussi rapide qu'avant."],
-    ["l2b3_sauvegarde", "Sauvegarder et restaurer", "Même code de toutes les données dans le nouvel espace."], ["l2b3_hors", "Mode avion", "Fermer, rouvrir : préparation, vue de l'année et guide disponibles, mêmes codes."]];
+  /* Seulement ce que l'autocontrôle ne peut pas faire. Le schéma des données ne change pas dans cette version. */
+  const ESSAIS = [["o046_maj", "Mise à jour réelle", "Version " + V.app + ", tous les espaces présents, « Contrôle après la mise à jour » en ordre."], ["o046_fichier", "Sauvegarde groupée", "Sauvegarder tous les espaces, retrouver le fichier dans Téléchargements, le choisir dans Restaurer : la liste des espaces s'affiche."],
+    ["o046_ferme", "Fermeture et mode avion", "Écrire dans une préparation sans enregistrer, passer en mode avion, fermer l'application, la rouvrir : « Reprendre » rend le texte."], ["o046_auto_hors", "Autocontrôle hors connexion", "Toujours en mode avion, lancer l'autocontrôle complet : aucun échec."],
+    ["o046_confort", "Confort en classe", "Appel et travail écrit d'une séance fictive : textes lisibles, appuis immédiats."]];
 
   /* ---------- Affichage ---------- */
   const NAV = [["accueil", "⌂", "Accueil"], ["seance", "▣", "Ma séance"], ["analyses", "▥", "Mes analyses"], ["interventions", "◎", "Mes interventions"], ["traiter", "✓", "À traiter"], ["classes", "♟", "Mes classes"], ["ressources", "▤", "Mes ressources"], ["parametres", "⚙", "Paramètres"]];
   const PARENT = { appel: "seance", retards: "seance", ecrit: "seance", progression: "seance", cloture: "seance", classe: "classes", chapitres: "ressources", chapitre: "ressources", preparation: "ressources", ensemble: "ressources", annee: "ressources", documents: "ressources", document: "ressources", profil: "parametres", config: "parametres", sauvegarde: "parametres", essais: "parametres", assistance: "parametres", guide: "parametres" };
+  const CLE_AUTO = "autocontrole_" + V.app;
   const AVEC_SEANCE = ["appel", "retards", "ecrit", "cloture"];
   let dernier = "";
   async function lireAppareil() { Object.assign(tech, { installee: matchMedia("(display-mode: standalone)").matches, hors: await pret().catch(() => false), persistant: !!(navigator.storage && navigator.storage.persisted && await navigator.storage.persisted()) }); }
@@ -405,6 +420,7 @@
     if (r === "ecrit" && partieCourante()) { const p = partieCourante(), a = S.activite.find(x => x.partie_id === p.id && x.cle === seance().cle_activite) || S.activite.find(x => x.partie_id === p.id && x.cle === "introduction"); S.historique = a ? await Stockage.lireHistorique(espace.id, a.id) : []; }
     if (["progression", "seance", "cloture"].includes(r)) ui.evenements = await Stockage.lireEvenements(espace.id);
     if (r === "assistance") { ui.journal = await Assistance.journal(); ui.espaces = await Stockage.espaces(); }
+    if (r === "sauvegarde") ui.copies = await Stockage.lireCopies(); if (r === "essais") { ui.maj = await Maintenance.dernier(); ui.autocontrole = await Stockage.reglage(CLE_AUTO); }
     if (r === "sauvegarde" || r === "essais") { const t = await Stockage.contenu(espace.id); await lireAppareil(); Object.assign(tech, { resultats: await M.codeResultats(t), complet: await M.codeComplet(t) }); ui.espaces = await Stockage.espaces(); }
     lieu = [r, arg]; const cle = espace.id + "|" + r + "|" + (arg || ""), n = h("div", { id: "ecran", data: { cle } }, E[r](arg)); $("version").textContent = "Démo · " + espace.libelle; accorder($("ecran"), n);
     const actif = PARENT[r] || r, nav = ([k, g, t], court) => h("button", { type: "button", data: { act: "aller", r: k }, attrs: k === actif ? { "aria-current": "page" } : {} }, h("span", { attrs: { "aria-hidden": "true" } }, g), court || t);
@@ -435,8 +451,8 @@
   const enS = () => ({ seance_id: seance().id });
   const A = {
     aller: d => aller(d.r), aide: d => { ui.aide = ui.aide === d.page ? null : d.page; rafraichir(); },
-    commencer: d => { const c = parId("creneau", d.creneau); geste("Séance", "ouvrirSeance", { classe_id: c.classe_id, matiere_id: c.matiere_id, creneau_id: c.id, jour: aujourdhui(), confirme: ui.confirmer === c.classe_id }, "Séance ouverte.", async i => { await choisirSeance(i); location.hash = "seance"; }); },
-    reprendre: d => commande({ nom: "Séance", operation: "seance", echec: "non ouverte.", faire: async () => { await choisirSeance(d.seance); location.hash = "seance"; } }),
+    commencer: d => { const c = parId("creneau", d.creneau); geste("Séance", "ouvrirSeance", { classe_id: c.classe_id, matiere_id: c.matiere_id, creneau_id: c.id, jour: aujourdhui(), confirme: ui.confirmer === c.classe_id }, "Séance ouverte.", async i => { await choisirSeance(i); naviguer("seance"); }); },
+    reprendre: d => commande({ nom: "Séance", operation: "seance", echec: "non ouverte.", faire: async () => { await choisirSeance(d.seance); naviguer("seance"); } }),
     quitterSeance: () => commande({ nom: "Séance", operation: "seance", echec: "non quittée.", faire: () => choisirSeance(null) }),
     /* L'intention est fixée au moment de l'appui, selon ce que l'écran montrait. */
     pointer: (d, b) => geste(d.nom, "pointer", { ...enS(), inscription_id: d.ins, statut: b.getAttribute("aria-pressed") === "true" ? "a_verifier" : d.statut }),
@@ -455,7 +471,7 @@
     parcours: d => { ui.parcours = ui.parcours === d.ins ? null : d.ins; rafraichir(); },
     cloturer: () => geste("Clôture", "cloturer", enS(), "Séance clôturée."), rouvrir: () => geste("Réouverture", "rouvrir", enS(), "Séance rouverte."),
     inscription: d => geste("Inscription", "basculerInscription", { id: d.ins, active: !!d.active, jour: aujourdhui() }), ajouterEleve: d => geste("Élève fictif", "ajouterEleveFictif", { classe_id: d.classe, jour: aujourdhui() }),
-    deplacer: d => geste("Partie", "deplacerPartie", { id: d.partie, sens: +d.sens }), archiver: d => geste("Archivage", "archiver", { table: d.table, id: d.id, oui: !!d.oui }, d.oui ? "Archivé. Rien n'est supprimé." : "Restauré.", async () => { if (d.vers) location.hash = d.vers; }),
+    deplacer: d => geste("Partie", "deplacerPartie", { id: d.partie, sens: +d.sens }), archiver: d => geste("Archivage", "archiver", { table: d.table, id: d.id, oui: !!d.oui }, d.oui ? "Archivé. Rien n'est supprimé." : "Restauré.", async () => { if (d.vers) naviguer(d.vers); }),
     activer: d => geste("Configuration", "configurer", { table: d.table, id: d.id, valeurs: { actif: !!d.oui } }), editer: d => { Brouillons.quitter(); ui.edition = d.fermer ? null : { table: d.table, id: d.id }; rafraichir(); },
     ajouterIdee: (d, b) => { const n = $("idees"); if (n.children.length < 20) { n.append(idee({}, n.children.length + 1)); retouche(b); } }, retirerIdee: (d, b) => { const n = $("idees").lastElementChild; if (n) { n.remove(); retouche(b); } },
     ajouterArgument: (d, b) => { const n = b.previousElementSibling; if (n.children.length < 30) { n.append(argument()); retouche(b); n.lastElementChild.querySelector("textarea").focus(); } }, ajouterRepere: (d, b) => { const n = $("reperes"); if (n.children.length < 60) { n.append(repereForme()); retouche(b); } },
@@ -472,7 +488,7 @@
     ouvrirBrouillon: d => { const b = Brouillons.trouver(d.saisie); if (!b) return rafraichir(); const v = b.vise ? JSON.parse(b.vise) : {}; commande({ nom: "Saisie", operation: "affichage", echec: "non ouverte.", affichage: false, faire: async () => { if (v.seance) await choisirSeance(v.seance); viser = v; aller(b.route); } }); },
     sauver: () => commande({ nom: "Sauvegarde", operation: "sauvegarde", echec: "fichier non créé.", faire: sauvegarder, affichage: false, succes: n => "Fichier envoyé au téléchargement : " + n }),
     restaurer: () => commande({ nom: "Restauration", operation: "restauration", echec: "non effectuée, données existantes conservées.", faire: restaurer, succes: e => e && "Espace « " + e.libelle + " » ouvert. L'espace d'origine est conservé." }),
-    creerEspace: d => commande({ nom: "Espace d'essai", operation: "espace", echec: "non créé.", faire: async () => { const l = await Stockage.espaces(), nom = M.JEUX[d.jeu][0], n = l.filter(e => e.libelle.startsWith(nom)).length; await ouvrirEspace(await Stockage.creerEspace(nom + (n ? " " + (n + 1) : ""), M.jeu(d.jeu))); location.hash = "accueil"; }, succes: () => "Espace « " + espace.libelle + " » créé et ouvert." }),
+    creerEspace: d => commande({ nom: "Espace d'essai", operation: "espace", echec: "non créé.", faire: async () => { const l = await Stockage.espaces(), nom = M.JEUX[d.jeu][0], n = l.filter(e => e.libelle.startsWith(nom)).length; await ouvrirEspace(await Stockage.creerEspace(nom + (n ? " " + (n + 1) : ""), M.jeu(d.jeu))); naviguer("accueil"); }, succes: () => "Espace « " + espace.libelle + " » créé et ouvert." }),
     controler: () => commande({ nom: "Contrôle", operation: "controle", echec: "non terminé.", faire: async () => { const l = []; for (const e of await Stockage.espaces()) l.push(await Assistance.controler(e)); ui.controles = l; }, succes: () => "Contrôle terminé." }),
     diagnostic: () => commande({ nom: "Rapport de diagnostic", operation: "rapport", echec: "non créé.", faire: async () => { await lireAppareil(); ui.diagnostic = await Assistance.rapport({ installee: tech.installee, hors: tech.hors, persistant: tech.persistant }, espace && espace.id); return ui.diagnostic; }, succes: t => { copierTexte(t); return "Rapport affiché. Copie en cours…"; } }),
     selectionner: d => { const x = $(d.cible); if (x) { x.focus(); x.select(); x.setSelectionRange(0, x.value.length); } },
@@ -480,6 +496,17 @@
       const e = (await Stockage.espaces()).find(x => x.id === d.espace), r = await Assistance.exporter(e), nom = telecharger(r.texte, "PRIVE-export-de-secours-");
       ui.secours = [(r.complet ? "Lecture complète : " : "Lecture INCOMPLÈTE : ") + pluriel(r.lignes, "ligne") + " de « " + e.libelle + " ».", ...Object.entries(r.manque).map(([n, v]) => "Illisible dans « " + n + " » : " + v + "."), r.absentes.length ? "Tables absentes : " + r.absentes.join(", ") + "." : "", r.anomalies ? "Anomalies trouvées : " + r.anomalies + "." : "", r.instant ? "" : "Lecture en plusieurs fois : fermer les autres fenêtres et recommencer si une saisie était en cours.", "Une donnée illisible ne peut pas toujours être récupérée."].filter(Boolean); return nom;
     }, succes: n => "Export privé envoyé au téléchargement : " + n }),
+    sauverTout: () => commande({ nom: "Sauvegarde groupée", operation: "sauvegarde_groupee", echec: "fichier non créé.", affichage: false, faire: async () => {
+      const g = await Maintenance.creerGroupe(etape("Sauvegarde")), nom = telechargerBlob(g.blob, "sauvegarde-groupee-demo-"); if (g.absents.length) alerter("Sauvegarde groupée incomplète. Espaces absents du fichier : " + g.absents.map(x => x.espace).join(", ") + ". Ouvrir Assistance et diagnostic."); return pluriel(g.nombre, "espace") + " dans le fichier : " + nom; }, succes: t => t }),
+    restaurerDuGroupe: d => commande({ nom: "Restauration groupée", operation: "restauration_groupee", echec: "non terminée. Les espaces déjà restaurés sont conservés.", faire: async () => {
+      if (!groupe) return 0; const l = groupe.lignes.map((x, i) => [x, i]).filter(([x, i]) => x.etat === "pret" && (d.numero === undefined || i === Number(d.numero))); let n = 0;
+      for (const [x, i] of l) { etape("Restauration")(++n, l.length); const p = await groupe.lire(i), e = (await chercherRestauration(p)).deja || await Stockage.creerEspace(nomRestaure(x.espace), p.tables, p.manifeste); Object.assign(x, { etat: "fait", nouveau: e.libelle }); } ui.espaces = await Stockage.espaces();
+      /* Depuis l'écran de récupération : ouvrir ce qui vient d'être restauré. */
+      if (!espace && n) { await Stockage.regler("espace_courant", ui.espaces.at(-1).id); location.reload(); } return n; }, succes: n => n ? pluriel(n, "espace") + (n > 1 ? " restaurés." : " restauré.") : null }),
+    restaurerCopie: d => commande({ nom: "Restauration", operation: "copies", echec: "non effectuée, données existantes conservées.", faire: async () => { const p = await M.lirePaquet(await Maintenance.lireCopie(d.copie), V, Infinity), e = await Stockage.creerEspace(nomRestaure(p.manifeste.espace), p.tables, p.manifeste); if (espace) { ui.espaces = await Stockage.espaces(); } else { await Stockage.regler("espace_courant", e.id); location.reload(); } return e; }, succes: e => "Copie restaurée dans « " + e.libelle + " »." }),
+    exporterCopie: d => commande({ nom: "Copie de précaution", operation: "copies", echec: "fichier non créé.", affichage: false, faire: async () => telecharger(await Maintenance.lireCopie(d.copie), "copie-de-precaution-demo-"), succes: n => "Fichier envoyé au téléchargement : " + n }),
+    effacerCopies: d => commande({ nom: "Copies de précaution", operation: "copies", echec: "non effacées.", faire: async () => { let r = null; if (d.oui) { r = await Maintenance.effacerCopies(); ui.copies = await Stockage.lireCopies(); } ui.effacerCopies = !d.oui && !d.non; return r; }, succes: r => r ? pluriel(r.effacees, "copie") + " effacée" + (r.effacees > 1 ? "s" : "") + "." + (r.gardees ? " " + pluriel(r.gardees, "copie") + " gardée" + (r.gardees > 1 ? "s" : "") + " : espace fermé ou à vérifier." : "") : null }),
+    autocontroleComplet: () => commande({ nom: "Autocontrôle complet", operation: "autocontrole_complet", echec: "non terminé.", faire: async () => { const b = $("autocontroleComplet"); b.disabled = true; try { await Stockage.regler(CLE_AUTO, null); const r = await Autocontrole.lancer(t => { b.textContent = "En cours : " + t; }); await Stockage.regler(CLE_AUTO, r); return r; } finally { b.disabled = false; b.textContent = "Lancer l'autocontrôle complet"; } }, succes: r => { if (r.echecs) alerter("Autocontrôle : " + pluriel(r.echecs, "échec") + ". Copier le rapport."); return r.echecs ? null : r.total + " contrôles réussis."; } }),
     simuler: () => commande({ nom: "Écran de récupération", operation: "essai", faire: async () => { ui.simulation = true; ui.espaces = await Stockage.espaces(); bloquer("Ceci est un essai : vos espaces sont intacts et s'ouvrent normalement. Voici ce que l'application proposerait si aucun espace ne s'ouvrait.", ui.espaces); scrollTo(0, 0); }, succes: () => null }),
     chercher: () => chercherMaj(), installer: async () => { if (invite) { await invite.prompt(); invite = null; rafraichir(); } },
     memoriser: () => commande({ nom: "Codes", operation: "codes", echec: "non mémorisés.", faire: async () => { const t = await Stockage.contenu(espace.id), n = { resultats: await M.codeResultats(t), complet: await M.codeComplet(t) }; await Stockage.regler("reference", n); reference = n; }, succes: () => "Codes mémorisés. Notez-les aussi sur papier." }),
@@ -487,14 +514,16 @@
     auto: () => commande({ nom: "Autocontrôle", operation: "autocontrole", echec: "non terminé.", faire: autocontrole }),
     copier: () => commande({ nom: "Rapport", operation: "rapport", echec: "non créé.", faire: async () => { ui.rapport = await rapport(); return ui.rapport; }, succes: t => { copierTexte(t); return "Rapport affiché. Copie en cours…"; } })
   };
+  /* Avancement d'une opération sur plusieurs espaces. */
+  const etape = nom => (i, n) => message(nom + " : " + i + " sur " + n + "…"), nomRestaure = t => t.slice(0, 80) + (t.endsWith(" (restauré)") ? "" : " (restauré)");
   let viser = null;
   const val = f => Object.fromEntries([...new FormData(f)].map(([k, v]) => [k, typeof v === "string" ? v.trim() : v]));
   const F = {
-    autreSeance: (d, v) => geste("Séance", "ouvrirSeance", { ...v, jour: aujourdhui(), confirme: ui.confirmer === v.classe_id }, "Séance ouverte.", async i => { await choisirSeance(i); location.hash = "seance"; }),
+    autreSeance: (d, v) => geste("Séance", "ouvrirSeance", { ...v, jour: aujourdhui(), confirme: ui.confirmer === v.classe_id }, "Séance ouverte.", async i => { await choisirSeance(i); naviguer("seance"); }),
     autreRetard: (d, v) => geste(d.nom, "regulariser", { ...enS(), inscription_id: d.ins, minutes: Number(v.minutes), heure: v.heure || null, motif: v.motif || null, depuis: d.ref }, null, () => { ui.autre = null; }),
-    chapitre: (d, v) => geste("Chapitre", "ajouterChapitre", { ...v, nombre: Number(v.nombre) }, "Chapitre créé.", async i => { location.hash = "chapitre." + i; }),
+    chapitre: (d, v) => geste("Chapitre", "ajouterChapitre", { ...v, nombre: Number(v.nombre) }, "Chapitre créé.", async i => { naviguer("chapitre." + i); }),
     partie: (d, v) => geste("Partie", "ajouterPartie", { chapitre_id: d.chapitre, titre: v.titre }, "Partie ajoutée."),
-    document: (d, v) => geste("Document", "enregistrerDocument", { id: d.id || null, chapitre_id: d.chapitre, valeurs: { ...v, ia: v.ia === "on" }, depuis: d.ref }, x => "Document enregistré, version " + x.numero + ".", async x => { if (!d.id) location.hash = "document." + x.id; }),
+    document: (d, v) => geste("Document", "enregistrerDocument", { id: d.id || null, chapitre_id: d.chapitre, valeurs: { ...v, ia: v.ia === "on" }, depuis: d.ref }, x => "Document enregistré, version " + x.numero + ".", async x => { if (!d.id) naviguer("document." + x.id); }),
     preparation: (d, v, f) => { const { titre: t, ...contenu } = lirePreparation(f); geste("Préparation", "enregistrerPreparation", { partie_id: d.partie, titre: t, contenu, depuis: d.ref }, n => "Préparation enregistrée, version " + n + "."); },
     config: (d, v) => { const o = { ...v }; for (const c of ["debut", "fin", "periode_id"]) if (o[c] === "") o[c] = null; if (o.jour) o.jour = Number(o.jour); geste("Configuration", "configurer", { table: d.table, id: d.id || null, valeurs: o, depuis: d.ref }, null, () => { ui.edition = null; }); }
   };
@@ -515,7 +544,7 @@
 
   /* ---------- Espaces, sauvegarde, essais ---------- */
   async function ouvrirEspace(e) {
-    await Stockage.lireBase(e.id); espace = e; ui = { espaces: ui.espaces }; paquet = null;
+    await Maintenance.assurer(e); await Stockage.lireBase(e.id); espace = e; ui = { espaces: ui.espaces }; paquet = groupe = null;
     /* L'espace est déjà ouvert : un échec ici ne remet pas en cause ses données. */
     try { await Stockage.regler("espace_courant", e.id); } catch (x) { console.error(x); alerter("Espace ouvert, mais ce choix ne sera pas retenu à la prochaine ouverture."); }
   }
@@ -523,8 +552,9 @@
     const t = await Stockage.contenu(espace.id), pb = M.anomalies(t, V.schema); if (pb.length) throw new Error(pb[0]); const texte = await M.creerPaquet(t, V, espace.libelle); await M.lirePaquet(texte, V);
     return telecharger(texte, "sauvegarde-demo-");
   }
-  function telecharger(texte, debut) {
-    const a = document.createElement("a"), d = new Date(), z = n => String(n).padStart(2, "0"); a.href = URL.createObjectURL(new Blob([texte], { type: "application/json" })); a.download = debut + M.dateLocale(d) + "-" + z(d.getHours()) + z(d.getMinutes()) + z(d.getSeconds()) + ".json";
+  const telecharger = (texte, debut) => telechargerBlob(new Blob([texte], { type: "application/json" }), debut);
+  function telechargerBlob(blob, debut) {
+    const a = document.createElement("a"), d = new Date(), z = n => String(n).padStart(2, "0"); a.href = URL.createObjectURL(blob); a.download = debut + M.dateLocale(d) + "-" + z(d.getHours()) + z(d.getMinutes()) + z(d.getSeconds()) + ".json";
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); return a.download;
   }
   /* Un espace déjà issu de cette sauvegarde n'est présenté comme tel que s'il s'ouvre ET contient encore la même chose. */
@@ -536,9 +566,18 @@
       if (t && await M.memeContenu(p, t)) return { deja: e, illisible, modifie }; if (t) modifie = modifie || e; l = l.filter(x => x.id !== e.id);
     }
   }
+  async function choisirGroupe(f) {
+    const g = await Maintenance.lireGroupe(f), lignes = [];
+    for (const [i, x] of g.paquets.entries()) {
+      etape("Vérification")(i + 1, g.paquets.length);
+      try { const p = await g.lire(i), { deja } = await chercherRestauration(p); lignes.push({ espace: x.espace, etat: deja ? "deja" : "pret", detail: pluriel(p.tables.classe.length, "classe") + ", " + pluriel(p.tables.seance.length, "séance") + " · code " + (p.manifeste.version_schema === V.schema ? await M.codeComplet(p.tables) : "d'une ancienne version") }); } catch (e) { console.error(e); lignes.push({ espace: x.espace, etat: "refuse", cause: e.message }); }
+    }
+    groupe = { ...g, lignes };
+  }
   async function choisirFichier(f) {
-    paquet = null;
+    paquet = groupe = null;
     try {
+      let enGroupe; try { enGroupe = await Maintenance.estGroupe(f); } catch { throw new Error("Le fichier n'a pas pu être lu. S'il est dans un espace en ligne, le télécharger d'abord sur l'appareil."); } if (enGroupe) return await choisirGroupe(f);
       if (f.size > M.TAILLE_MAX) throw new Error("Fichier trop volumineux.");
       let texte; try { texte = await f.text(); } catch { throw new Error("Le fichier n'a pas pu être lu. S'il est dans un espace en ligne, le télécharger d'abord sur l'appareil."); }
       const p = await M.lirePaquet(texte, V), m = p.manifeste, { deja, illisible, modifie } = await chercherRestauration(p);
@@ -546,7 +585,8 @@
       if (m.version_schema === V.schema) lignes.push("Code de toutes les données : " + await M.codeComplet(p.tables)); else lignes.push("Ancienne version : les données seront complétées, sans rien retirer.");
       if (m.version_format === 1) lignes.push("Ancien format : la date et l'identité ne sont pas protégées par l'empreinte."); if (deja) lignes.push("Déjà restaurée dans « " + deja.libelle + " », contenu identique."); else if (modifie) lignes.push("Déjà restaurée dans « " + modifie.libelle + " », mais cet espace a été modifié depuis : il ne correspond plus à la sauvegarde. Il sera conservé et une nouvelle copie sera créée."); if (illisible) lignes.push("L'espace « " + illisible.libelle + " » issu de cette sauvegarde ne s'ouvre plus. Il sera conservé et une nouvelle copie sera créée."); paquet = { ...p, lignes, deja };
     } catch (e) {
-      const cause = "« " + f.name + " » (" + f.size + " octets). " + e.message; try { await Stockage.regler("dernier_refus", new Date().toLocaleString("fr-FR") + " : " + cause); } catch (x) { console.error(x); } throw new Error(cause);
+      /* Le nom du fichier est montré ici, mais pas gardé : le rapport peut être transmis. */
+      const cause = "« " + f.name + " » (" + f.size + " octets). " + e.message; try { await Stockage.regler("dernier_refus", new Date().toLocaleString("fr-FR") + " : fichier de " + f.size + " octets. " + String(e.message).replace(/«[^»]*»/g, "« … »")); } catch (x) { console.error(x); } throw new Error(cause);
     }
   }
   async function restaurer() {
@@ -564,24 +604,29 @@
   async function noterEssais(ajout) { const n = { ...essais, ...ajout }; await Stockage.regler(CLE_ESSAIS, n); essais = n; }
   async function rapport() {
     const t = await Stockage.contenu(espace.id), l = await Stockage.espaces();
-    return ["RAPPORT D'ESSAI — LOT 2B-3, VERSION " + V.app, "Date : " + new Date().toLocaleString("fr-FR"), "Version : " + V.app + " (schéma " + V.schema + ")", "Migration : " + (t.meta.map(x => x.de + "→" + x.vers).join(", ") || "aucune"), "Ouverte comme application : " + (tech.installee ? "oui" : "non"), "Prête hors connexion : " + (tech.hors ? "oui" : "non"), "Stockage protégé : " + (tech.persistant ? "oui" : "non"), "Ouvertures : " + await Stockage.reglage("ouvertures"),
-      "Espace : " + espace.libelle + " (" + l.length + " au total : " + l.map(e => e.libelle).join(", ") + ")", "Contenu : " + t.classe.length + " classes, " + t.eleve.length + " élèves, " + t.partie.length + " parties, " + t.seance.length + " séances, " + t.observation.filter(o => o.resultat).length + " résultats", "Code des résultats : " + await M.codeResultats(t) + " / mémorisé : " + (reference.resultats || "aucun"), "Code de toutes les données : " + await M.codeComplet(t) + " / mémorisé : " + (reference.complet || "aucun"),
-      ...ESSAIS.map(([c, x], i) => i + 1 + ". " + x + " : " + (essais[c] || "non fait")), "Autocontrôle de la version " + V.app + " : " + (essais.autocontrole || "non fait"), "Dernier fichier refusé : " + (await Stockage.reglage("dernier_refus") || "aucun"), "Navigateur : " + navigator.userAgent].join("\n");
+    return ["RAPPORT D'ESSAI — OUTILLAGE, VERSION " + V.app, "Date : " + new Date().toLocaleString("fr-FR"), "Version : " + V.app + " (schéma " + V.schema + ")", "Migration : " + (t.meta.map(x => x.de + "→" + x.vers).join(", ") || "aucune"), "Ouverte comme application : " + (tech.installee ? "oui" : "non"), "Prête hors connexion : " + (tech.hors ? "oui" : "non"), "Stockage protégé : " + (tech.persistant ? "oui" : "non"), "Ouvertures : " + await Stockage.reglage("ouvertures"),
+      "Espace ouvert : n° " + (l.findIndex(e => e.id === espace.id) + 1) + " sur " + l.length, "Contenu : " + t.classe.length + " classes, " + t.eleve.length + " élèves, " + t.partie.length + " parties, " + t.seance.length + " séances, " + t.observation.filter(o => o.resultat).length + " résultats", "Code des résultats : " + await M.codeResultats(t) + " / mémorisé : " + (reference.resultats || "aucun"), "Code de toutes les données : " + await M.codeComplet(t) + " / mémorisé : " + (reference.complet || "aucun"),
+      "", ...Maintenance.rediger(await Stockage.reglage("rapport_maj")), "", ...Autocontrole.rediger(await Stockage.reglage(CLE_AUTO)), "", "À la main :", ...ESSAIS.map(([c, x], i) => i + 1 + ". " + x + " : " + (essais[c] || "non fait")), "Autocontrôle des fichiers abîmés : " + (essais.autocontrole || "non fait"), "Dernier fichier refusé : " + (await Stockage.reglage("dernier_refus") || "aucun"), "Navigateur : " + navigator.userAgent].join("\n");
   }
   addEventListener("beforeinstallprompt", e => { e.preventDefault(); invite = e; if (espace) rafraichir(); }); addEventListener("appinstalled", () => { invite = null; rafraichir(); });
 
+  definirAvantMaj(d => Maintenance.relever(d));
   $("essaiFin").onclick = () => location.reload();
 
   /* ---------- Démarrage ---------- */
   (async () => {
     let l = [];
     try {
-      l = await Stockage.espaces(); if (!l.length) l = [await Stockage.creerEspace(M.JEUX.demo[0], M.jeu("demo"))]; ui.espaces = l;
+      l = await Stockage.espaces(); if (!l.length) { l = [await Stockage.creerEspace(M.JEUX.demo[0], M.jeu("demo"))]; await Maintenance.installer(); } ui.espaces = l;
       const r = await Stockage.reglage("reference"); reference = typeof r === "string" ? { resultats: r } : r || {}; essais = await Stockage.reglage(CLE_ESSAIS) || {}; await Stockage.regler("ouvertures", (await Stockage.reglage("ouvertures") || 0) + 1);
-      const c = await Stockage.reglage("espace_courant"); espace = l.find(e => e.id === c) || l[0]; await afficher();
+      const c = await Stockage.reglage("espace_courant"); espace = l.find(e => e.id === c) || l[0];
+      /* Première ouverture d'une nouvelle version : tous les espaces sont contrôlés, et mis à niveau si nécessaire. Un échec est signalé sans empêcher d'ouvrir un espace sain. */
+      try { const r = await Maintenance.apresMiseAJour((i, n) => { $("ecran").replaceChildren(carte(h("h2", {}, "Vérification après la mise à jour"), h("p", { attrs: { role: "status" } }, n ? "Espace " + i + " sur " + n + ". Garder l'application ouverte." : "Début de la vérification. Si rien ne se passe, fermer les autres fenêtres de l'application."))); }); if (r && Maintenance.verdict(r) === "anomalie") alerter("Un espace au moins est à vérifier après la mise à jour. Ne rien effacer. Ouvrir Paramètres, puis Essais et version."); } catch (e) { console.error(e); await Assistance.noter("mise_a_niveau", "action", e); alerter("Le contrôle de tous les espaces n'a pas pu être terminé : " + (e && e.message || e) + " Il reprendra à la prochaine ouverture."); }
+      await Maintenance.assurer(espace); await afficher();
     } catch (e) {
-      console.error(e); await Assistance.noter("demarrage", "action", e); const fautif = espace; bloquer(e && e.message || String(e), l.filter(x => !fautif || x.id !== fautif.id)); try { await afficher(); } catch (x) { console.error(x); }
+      console.error(e); await Assistance.noter("demarrage", "action", e); const fautif = espace; try { ui.copies = await Stockage.lireCopies(); } catch (x) { console.error(x); } bloquer(e && e.message || String(e), l.filter(x => !fautif || x.id !== fautif.id)); try { await afficher(); } catch (x) { console.error(x); }
     }
+    if (Stockage.racine === "pp_mini_") Autocontrole.nettoyer().catch(console.error);
     service(rafraichir).catch(e => { console.error(e); Assistance.noter("service", "action", e); alerter("Mode hors connexion indisponible : " + e.message); });
   })();
 })();
