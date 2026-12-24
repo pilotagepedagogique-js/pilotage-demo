@@ -4,10 +4,11 @@
 const Stockage = (() => {
   const V = self.PP_VERSION, REGISTRE = "pp_mini_registre", nomBase = id => "pp_mini_espace_" + id;
   const INDEX = {
-    observation: { unique_activite_inscription: [["activite_id", "inscription_id"], true], par_activite: ["activite_id", false] }, observation_revision: { par_observation: ["observation_id", false] },
+    observation: { unique_activite_inscription: [["activite_id", "inscription_id"], true], par_activite: ["activite_id", false] }, observation_revision: { par_observation: ["observation_id", false], par_activite: ["activite_id", false] },
     inscription: { unique_classe_numero: [["classe_id", "numero"], true] }, activite: { par_seance: ["seance_id", false], par_modele: ["activite_modele_id", false] }, seance: { par_date: ["date_locale", false] },
-    appel: { unique_seance_inscription: [["seance_id", "inscription_id"], true], par_seance: ["seance_id", false] }, correction_appel: { par_appel: ["appel_id", false] },
-    progression_classe: { unique_classe_partie: [["classe_id", "partie_id"], true] }, preparation: { unique_partie: ["partie_id", true] }, preparation_version: { unique_numero: [["preparation_id", "numero_version"], true] }
+    appel: { unique_seance_inscription: [["seance_id", "inscription_id"], true], par_seance: ["seance_id", false] }, correction_appel: { par_appel: ["appel_id", false], par_seance: ["seance_id", false] },
+    progression_classe: { unique_classe_partie: [["classe_id", "partie_id"], true] }, preparation: { unique_partie: ["partie_id", true] }, preparation_version: { unique_numero: [["preparation_id", "numero_version"], true] },
+    argument: { par_idee: ["idee_generale_id", false] }, repere: { par_version: ["preparation_version_id", false] }, document_version: { unique_numero: [["document_id", "numero_version"], true] }, decision_classe: { unique_classe_partie: [["classe_id", "partie_id"], true] }, evenement_decision: { par_decision: ["decision_id", false] }
   };
   const ouvertes = new Map(), bloquees = new Set();
   /* Tant qu'une demande abandonnée attend encore, le navigateur ferait attendre les suivantes sans réponse : on les refuse tout de suite. */
@@ -27,6 +28,8 @@ const Stockage = (() => {
     ouvertes.set(nom, p); p.catch(() => ouvertes.delete(nom)); return p;
   }
   const registre = () => ouvrir(REGISTRE, 1, d => { d.createObjectStore("espace", { keyPath: "id" }); d.createObjectStore("reglage", { keyPath: "cle" }); });
+  /* Reçus : la preuve qu'un formulaire envoyé a bien été enregistré, écrite dans la même transaction que les données. Table technique : ni dans les sauvegardes, ni dans les codes, ni dans les contrôles. */
+  const RECUS = "recu_envoi";
   /* Mise à niveau dans une seule transaction : si un contrôle échoue, la base reste telle qu'elle était. */
   const espace = (id, neuf = false) => ouvrir(nomBase(id), V.schema, (d, tx, ancienne, echouer) => {
     /* Base disparue : ne pas en recréer une vide sous le même identifiant. */
@@ -36,6 +39,7 @@ const Stockage = (() => {
       const s = d.objectStoreNames.contains(n) ? tx.objectStore(n) : d.createObjectStore(n, { keyPath: n === "meta" ? "cle" : "id" });
       for (const [i, [cle, unique]] of Object.entries(INDEX[n] || {})) if (!s.indexNames.contains(i)) s.createIndex(i, cle, { unique });
     }
+    if (!d.objectStoreNames.contains(RECUS)) d.createObjectStore(RECUS, { keyPath: "id" });
     if (!ancienne) return; let reste = lireAvant.length;
     for (const n of lireAvant) tx.objectStore(n).getAll().onsuccess = e => {
       t[n] = e.target.result; if (--reste) return;
@@ -84,40 +88,67 @@ const Stockage = (() => {
   const DETAIL = ["seance", "appel", "correction_appel", "activite", "observation"];
   /* Charge le détail d'une seule séance dans t, puis appelle f. */
   function chargerSeance(tx, t, seance_id, f) {
-    toutes([[tx.objectStore("seance").get(seance_id), v => t.seance = v ? [v] : []], [tx.objectStore("appel").index("par_seance").getAll(seance_id), v => t.appel = v], [tx.objectStore("activite").index("par_seance").getAll(seance_id), v => t.activite = v]], () => {
-      t.observation = []; t.correction_appel = [];
-      toutes([...t.activite.map(a => [tx.objectStore("observation").index("par_activite").getAll(a.id), v => t.observation.push(...v)]), ...t.appel.map(a => [tx.objectStore("correction_appel").index("par_appel").getAll(a.id), v => t.correction_appel.push(...v)])], () => f && f());
+    toutes([[tx.objectStore("seance").get(seance_id), v => t.seance = v ? [v] : []], [tx.objectStore("appel").index("par_seance").getAll(seance_id), v => t.appel = v], [tx.objectStore("activite").index("par_seance").getAll(seance_id), v => t.activite = v], [tx.objectStore("correction_appel").index("par_seance").getAll(seance_id), v => t.correction_appel = v]], () => {
+      /* Les corrections sont lues par séance : celles dont la ligne d'appel a disparu sont donc vues. */
+      t.observation = []; toutes(t.activite.map(a => [tx.objectStore("observation").index("par_activite").getAll(a.id), v => t.observation.push(...v)]), () => f && f());
     });
   }
   const lireSeance = async (id, seance_id) => transaction(await espace(id), DETAIL, "readonly", (tx, rendre) => { const t = {}; rendre(t); chargerSeance(tx, t, seance_id); });
 
+  /* Avant d'ouvrir une séance : classes des appels dont la séance n'existe plus ; null si la classe est inconnue. */
+  function chercherSeancesPerdues(tx, t, f) {
+    const citees = new Set(), i = tx.objectStore("appel").index("par_seance");
+    demande(tx.objectStore("seance").getAllKeys(), l => { const connues = new Set(l), r = [], suite = () => toutes([...citees].map(k => [i.get(k), a => { const x = t.inscription.find(y => y.id === a.inscription_id); r.push(x ? x.classe_id : null); }]), () => f(r)); demande(i.openKeyCursor(null, "nextunique"), c => { if (!c) return suite(); if (!connues.has(c.key)) citees.add(c.key); c.continue(); }); });
+  }
+  /* Avant de créer une activité : classes des observations dont l'activité n'existe plus ; null si la classe est inconnue. Lecture des seules clés, une par activité. */
+  function chercherActivitesPerdues(tx, t, f) {
+    const connues = new Set(), citees = new Set(), cles = (n, suite) => { const q = tx.objectStore(n).index("par_activite").openKeyCursor(null, "nextunique"); demande(q, c => { if (!c) return suite(); citees.add(c.key); c.continue(); }); };
+    demande(tx.objectStore("activite").getAllKeys(), l => { for (const i of l) connues.add(i); cles("observation", () => cles("observation_revision", () => {
+      const r = []; toutes([...citees].filter(i => !connues.has(i)).map(i => [tx.objectStore("observation").index("par_activite").get(i), o => { const x = o && t.inscription.find(y => y.id === o.inscription_id); r.push(x ? x.classe_id : null); }]), () => f(r));
+    })); });
+  }
   /* Exécute un geste métier : lecture, règle, contrôle et écriture dans UNE transaction. Tout ou rien. */
-  async function executer(id, geste, args = {}) {
+  async function executer(id, geste, args = {}, recu = null) {
     const f = Metier.gestes[geste]; if (!f) throw new Error("Geste inconnu.");
-    const tables = [...new Set([...Metier.CONFIG, ...DETAIL, "observation_revision", "evenement_progression"])];
+    const tables = [...new Set([...Metier.CONFIG, ...DETAIL, "observation_revision", "evenement_progression", ...Metier.CONNAISSANCES, ...(recu ? [RECUS] : [])])];
     return transaction(await espace(id), tables, "readwrite", (tx, rendre) => {
-      let historique = [], evenements = []; const citees = new Set(); const t = {}, lectures = Metier.CONFIG.map(n => [tx.objectStore(n).getAll(), v => t[n] = v]);
+      let historique = [], evenements = [], activitesPerdues = [], seancesPerdues = []; const citees = new Set(); const t = {}, lectures = Metier.CONFIG.map(n => [tx.objectStore(n).getAll(), v => t[n] = v]);
       /* Séances d'autres jours citées par des changements de progression : lues pour contrôler l'historique, jamais modifiées. */
       const avecCitees = f => { const l = [...new Set(evenements.map(e => e.seance_id))].filter(i => typeof i === "string" && !t.seance.some(s => s.id === i)); toutes(l.map(i => [tx.objectStore("seance").get(i), v => { if (v) { t.seance.push(v); citees.add(v.id); } }]), f); };
       const agir = () => {
         for (const n of ["seance", "activite", "appel", "correction_appel", "observation"]) t[n] = t[n] || []; t.observation_revision = historique; t.evenement_progression = evenements;
-        const numeros = Metier.releverNumeros(t), lot = new Metier.Lot(t); rendre(f(lot, args)); Metier.verifierNumeros(numeros, t);
+        const numeros = Metier.releverNumeros(t), lot = new Metier.Lot(t); rendre(f(lot, args, { activitesPerdues, seancesPerdues })); Metier.verifierNumeros(numeros, t);
         const pb = Metier.anomalies(partiel(t, lot, citees), V.schema, false); if (pb.length) throw new Error(pb[0] + ".");
         for (const [n, i] of lot.retires) tx.objectStore(n).delete(i); for (const [n, l] of lot.changes.values()) tx.objectStore(n).put(l);
+        if (recu) tx.objectStore(RECUS).put({ id: recu, date: Metier.maintenant() });
       };
+      const preparation = ["enregistrerPreparation", "actualiserDocuments"].includes(geste);
+      if (preparation || geste === "enregistrerDocument" || args.table === "document") for (const n of ["document", "document_version"]) lectures.push([tx.objectStore(n).getAll(), v => t[n] = v]);
+      /* Modifier un document demande de savoir quelles préparations le citent, et lesquelles ont servi en séance. */
+      if (geste === "enregistrerDocument") for (const n of ["argument", "repere", "activite"]) lectures.push([tx.objectStore(n).getAll(), v => t[n] = v]);
       toutes(lectures, () => {
-        if (["observer", "retirerObservation"].includes(geste)) chargerSeance(tx, t, args.seance_id, () => { const { o } = Metier.observationDe(t, args.seance_id, args.partie_id, args.cle, args.inscription_id); if (!o) return agir(); demande(tx.objectStore("observation_revision").index("par_observation").getAll(o.id), v => { historique = v; agir(); }); });
+        /* Première observation d'un élève : historique de toute l'activité, pour voir aussi les lignes dont l'observation a disparu. */
+        if (["observer", "retirerObservation"].includes(geste)) chargerSeance(tx, t, args.seance_id, () => {
+          const { a, o } = Metier.observationDe(t, args.seance_id, args.partie_id, args.cle, args.inscription_id), lire = v => { historique = v; agir(); };
+          /* Élève déjà observé : son historique suffit. */
+          if (o) return demande(tx.objectStore("observation_revision").index("par_observation").getAll(o.id), lire); if (a) return demande(tx.objectStore("observation_revision").index("par_activite").getAll(a.id), lire);
+          chercherActivitesPerdues(tx, t, l => { activitesPerdues = l; agir(); });
+        });
         /* Progression : changements déjà enregistrés pour cette partie, et séances qu'ils citent. */
         else if (geste === "progresser") {
           const suite = () => { t.seance = t.seance || []; demande(tx.objectStore("evenement_progression").getAll(), l => {
-            const p = t.progression_classe.find(x => x.classe_id === args.classe_id && x.partie_id === args.partie_id); evenements = p ? l.filter(e => e.progression_id === p.id) : []; avecCitees(agir);
+            const p = t.progression_classe.find(x => x.classe_id === args.classe_id && x.partie_id === args.partie_id); const ids = new Set(t.progression_classe.map(x => x.id)); evenements = l.filter(e => (p && e.progression_id === p.id) || !ids.has(e.progression_id)); avecCitees(agir);
           }); };
           if (args.seance_id) chargerSeance(tx, t, args.seance_id, suite); else suite();
         }
         else if (args.seance_id) chargerSeance(tx, t, args.seance_id, agir);
         /* Ouverture : la partie proposée dépend des progressions de la classe, donc de leur historique. */
-        else if (geste === "ouvrirSeance") toutes([[tx.objectStore("seance").index("par_date").getAll(args.jour), v => t.seance = v], [tx.objectStore("evenement_progression").getAll(), v => evenements = v]], () => { const p = new Set(t.progression_classe.filter(x => x.classe_id === args.classe_id).map(x => x.id)); evenements = evenements.filter(e => p.has(e.progression_id)); avecCitees(agir); });
-        else if (geste === "enregistrerPreparation") { const m = Metier.modeles(t, Metier.versionCourante(t, args.partie_id).id); t.activite = []; toutes(m.map(x => [tx.objectStore("activite").index("par_modele").getAll(x.id), v => t.activite.push(...v)]), agir); }
+        else if (geste === "ouvrirSeance") toutes([[tx.objectStore("seance").index("par_date").getAll(args.jour), v => t.seance = v], [tx.objectStore("evenement_progression").getAll(), v => evenements = v]], () => { const p = new Set(t.progression_classe.filter(x => x.classe_id === args.classe_id).map(x => x.id)); const ids = new Set(t.progression_classe.map(x => x.id)); evenements = evenements.filter(e => p.has(e.progression_id) || !ids.has(e.progression_id)); chercherSeancesPerdues(tx, t, l => { seancesPerdues = l; avecCitees(agir); }); });
+        /* Préparation : arguments et repères de la version actuelle seulement, et activités qui l'utilisent déjà. */
+        else if (preparation) {
+          const v = Metier.versionCourante(t, args.partie_id); t.activite = []; t.argument = []; t.repere = [];
+          toutes([...Metier.modeles(t, v.id).map(x => [tx.objectStore("activite").index("par_modele").getAll(x.id), l => t.activite.push(...l)]), ...Metier.idees(t, v.id).map(x => [tx.objectStore("argument").index("par_idee").getAll(x.id), l => t.argument.push(...l)]), [tx.objectStore("repere").index("par_version").getAll(v.id), l => t.repere = l]], agir);
+        }
         else agir();
       });
     });
@@ -126,18 +157,30 @@ const Stockage = (() => {
   /* Une ligne déjà abîmée, ni modifiée ni utilisée par ce geste, ne bloque ni les autres élèves, ni les autres classes : le contrôle d'intégrité la signale.
      Les lignes utilisées sans être modifiées (l'appel d'un élève observé, par exemple) sont contrôlées par le geste lui-même, dans metier.js. */
   function partiel(t, lot, citees) {
-    const { observation_revision, evenement_progression, correction_appel, ...r } = t, garder = (n, saine) => { if (r[n]) r[n] = r[n].filter(l => lot.changes.has(l.id) || saine(l)); };
+    const { observation_revision, evenement_progression, evenement_decision, correction_appel, ...r } = t, garder = (n, saine) => { if (r[n]) r[n] = r[n].filter(l => lot.changes.has(l.id) || saine(l)); };
     const connu = (n, i) => t[n].some(x => x.id === i);
     garder("seance", l => !citees.has(l.id) || (Metier.ligneValide("seance", l) && connu("classe", l.classe_id) && connu("matiere", l.matiere_id) && (!l.partie_id || connu("partie", l.partie_id)) && (!l.creneau_id || connu("creneau", l.creneau_id))));
     garder("observation", l => Metier.ligneValide("observation", l) && t.appel.some(a => a.inscription_id === l.inscription_id && Metier.rattacheeALaClasse(t, a.inscription_id, a.seance_id)));
     garder("progression_classe", l => Metier.ligneValide("progression_classe", l) && connu("classe", l.classe_id) && connu("partie", l.partie_id));
+    garder("decision_classe", l => Metier.ligneValide("decision_classe", l) && connu("classe", l.classe_id) && connu("partie", l.partie_id));
     garder("appel", l => Metier.appelSur(t, l));
     if (!r.seance.length) for (const n of ["seance", "activite", "appel", "observation"]) delete r[n]; return r;
   }
-  /* Historique de quelques observations, pour l'affichage du parcours. */
-  const lireHistorique = async (id, observations) => transaction(await espace(id), ["observation_revision"], "readonly", (tx, rendre) => { const r = []; rendre(r); for (const o of observations) demande(tx.objectStore("observation_revision").index("par_observation").getAll(o), v => r.push(...v)); });
+  /* Parmi ces envois, ceux qui ont réellement été enregistrés. */
+  const recus = async (id, envois) => transaction(await espace(id), [RECUS], "readonly", (tx, rendre) => { const r = new Set(); rendre(r); for (const i of envois) demande(tx.objectStore(RECUS).get(i), v => { if (v) r.add(i); }); });
+  const oterRecus = async (id, envois) => transaction(await espace(id), [RECUS], "readwrite", tx => { for (const i of envois) tx.objectStore(RECUS).delete(i); });
+  /* Historique d'une activité, pour l'affichage des parcours et le repérage des lignes orphelines. */
+  const lireHistorique = async (id, activite_id) => transaction(await espace(id), ["observation_revision"], "readonly", (tx, rendre) => demande(tx.objectStore("observation_revision").index("par_activite").getAll(activite_id), v => rendre(v)));
 
   const lireEvenements = async id => (await lireTout(await espace(id), ["evenement_progression"])).evenement_progression;
+  const lireConnaissances = async id => lireTout(await espace(id), Metier.CONNAISSANCES);
+
+  /* Brouillons : saisies non enregistrées. Gardées dans le registre, hors des espaces : jamais dans une sauvegarde, un code de contrôle ou un rapport.
+     b.id est propre à chaque ouverture de l'application : deux fenêtres n'écrasent pas leurs saisies. remplace : brouillon repris, retiré dans la même écriture. */
+  const prefixe = id => "brouillon|" + id + "|";
+  const poserBrouillon = async (id, b, remplace = null) => transaction(await registre(), ["reglage"], "readwrite", tx => { const s = tx.objectStore("reglage"); s.put({ cle: prefixe(id) + b.id, valeur: b }); if (remplace && remplace !== b.id) s.delete(prefixe(id) + remplace); });
+  const oterBrouillon = async (id, brouillon) => transaction(await registre(), ["reglage"], "readwrite", tx => tx.objectStore("reglage").delete(prefixe(id) + brouillon));
+  const brouillons = async id => transaction(await registre(), ["reglage"], "readonly", (tx, rendre) => demande(tx.objectStore("reglage").getAll(IDBKeyRange.bound(prefixe(id), prefixe(id) + "\uffff")), l => rendre(l.map(x => x.valeur))));
 
   /* ---------- Assistance : lecture seule, sans mise à niveau ---------- */
   /* Ouvre une base dans sa version actuelle. Une base absente n'est pas créée. */
@@ -153,9 +196,9 @@ const Stockage = (() => {
     const r = { absente: false, instant_unique: false, version: d.version, tables: {}, illisibles: {} };
     try {
       /* D'abord toutes les tables dans une seule transaction : l'état lu est celui d'un instant unique. */
-      try { const noms = [...d.objectStoreNames], t = await lireTout(d, noms); return { ...r, instant_unique: true, tables: t }; } catch (e) { console.error(e); }
+      try { const noms = [...d.objectStoreNames].filter(n => n !== RECUS), t = await lireTout(d, noms); return { ...r, instant_unique: true, tables: t }; } catch (e) { console.error(e); }
       /* Sinon, table par table, puis ligne par ligne, dans des transactions séparées. */
-      for (const n of [...d.objectStoreNames]) {
+      for (const n of [...d.objectStoreNames].filter(x => x !== RECUS)) {
         let cles = null; try { cles = await lireUn(d, n, s => s.getAllKeys()); } catch (e) { console.error(e); }
         try { r.tables[n] = await lireUn(d, n, s => s.getAll()); if (cles && r.tables[n].length < cles.length) r.illisibles[n] = cles.length - r.tables[n].length; }
         catch (e) {
@@ -168,5 +211,5 @@ const Stockage = (() => {
   }
   /* Journal technique : dans le registre, hors des espaces. Les plus anciennes lignes disparaissent au-delà de 50. */
   const noterErreur = async ligne => transaction(await registre(), ["reglage"], "readwrite", tx => { const s = tx.objectStore("reglage"); demande(s.get("journal_technique"), v => s.put({ cle: "journal_technique", valeur: [...(v ? v.valeur : []), ligne].slice(-50) })); });
-  return { reglage, regler, espaces, creerEspace, contenu, lireBase, lireSeance, lireHistorique, lireEvenements, lireTelQuel, noterErreur, executer };
+  return { reglage, regler, espaces, creerEspace, contenu, lireBase, lireSeance, lireHistorique, lireEvenements, lireConnaissances, recus, oterRecus, brouillons, poserBrouillon, oterBrouillon, lireTelQuel, noterErreur, executer };
 })();

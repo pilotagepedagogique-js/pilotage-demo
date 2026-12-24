@@ -17,13 +17,33 @@ const Aide = (() => {
       exemple: "Lundi, 08:00 – 08:45, 3E-DEMO, Histoire.",
       bref: ["Chaque créneau revient toutes les semaines. Les cours du jour s'affichent dans Ma journée.", "Il faut d'abord une classe et une matière active."] },
     preparer: { titre: "Préparer un cours", ecran: "chapitres", bouton: "Ouvrir les chapitres",
-      etapes: ["Ouvrir Mes ressources, puis Chapitres et parties.", "Créer le chapitre : titre, niveau, matière, nombre de parties.", "Ouvrir le chapitre, puis toucher Préparer sur une partie.", "Compléter l'introduction, la problématique et les idées générales, puis Enregistrer la préparation."],
+      etapes: ["Ouvrir Mes ressources, puis Chapitres et parties.", "Créer le chapitre : titre, niveau, matière, nombre de parties.", "Ouvrir le chapitre, puis toucher Préparer sur une partie.", "Compléter l'introduction, la problématique, les idées générales et la conclusion.", "Toucher Enregistrer la préparation."],
       exemple: "Un chapitre en deux parties : chaque partie a sa propre introduction et sa propre problématique.",
       bref: ["Une préparation incomplète peut être enregistrée et utilisée.", "À la création, un chapitre a de 1 à 20 parties ; d'autres peuvent être ajoutées ensuite. Une partie a 20 idées au plus.", "Si la préparation a déjà servi en séance, une nouvelle version est créée. Les séances passées gardent l'ancienne."] },
+    arguments: { titre: "Ajouter arguments, mots-clés et repères", ecran: "chapitres", bouton: "Ouvrir les chapitres",
+      etapes: ["Dans la préparation, ouvrir « Arguments, mots-clés, documents » sous une idée.", "Toucher Ajouter un argument, puis écrire l'argument et ses mots-clés.", "Ouvrir Repères pour ajouter une date, un personnage, une notion ou un lieu.", "Enregistrer la préparation, puis toucher Voir toute la préparation."],
+      exemple: "Mots-clés d'un argument : usine, machine à vapeur, 1,5 million.",
+      bref: ["Une virgule sépare deux mots-clés. Dans « 1,5 million », elle reste dans le nombre.", "Tout est facultatif. Un argument laissé vide n'est pas conservé.", "« Arguments de l'idée » et « Conclusion » deviennent des activités à observer dans Travail écrit, seulement s'ils sont préparés.", "Voir montre aussi les anciennes versions."] },
+    documents: { titre: "Référencer des documents", ecran: "documents", bouton: "Ouvrir les documents",
+      etapes: ["Ouvrir Mes ressources, puis Documents.", "Sous le chapitre, toucher Ajouter un document.", "Compléter le titre, la nature, la source et les droits, puis Enregistrer le document.", "Dans la préparation, toucher Documents sous une idée, un argument ou un repère, puis cocher."],
+      exemple: "Une affiche de 1890 : type Affiche, nature Source, rattachée à l'argument 2.",
+      bref: ["Un même document peut servir à plusieurs arguments.", "Source : document d'époque, loi, statistique ou étude. Illustration : image créée pour aider à comprendre.", "Les images ne peuvent pas encore être jointes.", "Modifier un document déjà utilisé en séance crée une nouvelle version : les séances passées gardent la leur. Dans la préparation, un bouton propose la version actuelle.", "Archiver un document ne le retire pas des préparations."] },
+    annee: { titre: "Voir toute l'année", ecran: "annee", bouton: "Ouvrir la vue de l'année",
+      etapes: ["Ouvrir Mes ressources, puis Vue de l'année.", "Choisir une classe ou un niveau, puis une matière.", "Toucher Voir ou Préparer sur une partie."],
+      exemple: "Avec une classe, chaque partie montre aussi sa progression.",
+      bref: ["Chaque partie montre ce qui est préparé : structure, arguments, mots-clés, repères, documents, conclusion. Une structure complète n'est pas un cours entièrement préparé.", "La préparation vaut pour tout le niveau ; la progression, pour la classe choisie.", "Avec un niveau, la progression n'est pas affichée : elle dépend de la classe."] },
+    retenue: { titre: "Ne pas retenir une partie", ecran: "classes", bouton: "Ouvrir Mes classes",
+      etapes: ["Ouvrir Mes classes, la classe, puis Progression du cours.", "Toucher Ne pas retenir sous la partie, ou Ne pas retenir ce chapitre.", "Pour revenir en arrière, toucher Réintégrer."],
+      exemple: "Une partie non étudiée en 3E-DEMO reste au programme d'une autre classe.",
+      bref: ["La décision concerne une seule classe. Rien n'est effacé.", "Le statut précédent est retrouvé à la réintégration.", "Une partie non retenue n'est plus proposée en séance. Ses anciennes observations restent visibles ; pour en ajouter une, la réintégrer."] },
+    brouillon: { titre: "Retrouver une saisie non enregistrée", ecran: "accueil", bouton: "Aller à l'accueil",
+      etapes: ["Sur l'accueil, lire Saisies non enregistrées, puis toucher Ouvrir.", "Choisir Reprendre pour retrouver le texte, ou Abandonner pour garder les données enregistrées.", "Après Reprendre, toucher Enregistrer pour valider."],
+      exemple: "Un appel interrompt la préparation : le texte est proposé au retour.",
+      bref: ["Un texte commencé est conservé sur cet appareil, même si l'application se ferme.", "Il n'est ni dans les données enregistrées, ni dans une sauvegarde, tant qu'il n'est pas validé.", "Si les données ont changé entre-temps, seules vos modifications sont reprises. Une valeur modifiée des deux côtés vous est montrée : vous choisissez."] },
     commencer: { titre: "Commencer une séance", ecran: "accueil", bouton: "Aller à l'accueil",
       etapes: ["Sur l'accueil, trouver le cours dans Ma journée.", "Toucher Commencer. Si la séance est déjà ouverte, toucher Reprendre.", "Vérifier la partie du cours affichée en haut de Ma séance."],
       exemple: "Un cours déplacé : toucher Ouvrir une autre séance, puis choisir la classe et la matière.",
-      bref: ["La partie proposée dépend du niveau, de la matière et de la progression de la classe : la première « En cours » ou « À reprendre », sinon la première partie.", "Une progression incohérente n'est pas utilisée. La partie se change dans Travail écrit.", "Plusieurs séances peuvent rester ouvertes. Changer de séance n'efface rien."] },
+      bref: ["La partie proposée dépend du niveau, de la matière et de la progression de la classe : la première « En cours » ou « À reprendre », sinon la première partie retenue.", "Une progression incohérente n'est pas utilisée. La partie se change dans Travail écrit.", "Plusieurs séances peuvent rester ouvertes. Changer de séance n'efface rien."] },
     appel: { titre: "Faire l'appel", ecran: "appel", bouton: "Ouvrir l'appel", seance: true,
       etapes: ["Dans Ma séance, ouvrir Appel / Retards.", "Toucher A pour chaque absent.", "Toucher Marquer présents les élèves à vérifier : les absents ne changent pas."],
       exemple: "Deux absents dans la classe : trois appuis suffisent pour tout l'appel.",
@@ -61,11 +81,11 @@ const Aide = (() => {
       exemple: "« À contrôler » à côté d'un élève : ses données sont incohérentes, les autres élèves restent utilisables.",
       bref: ["Contrôler ne modifie aucune donnée.", "Ne jamais commencer par effacer les données ou désinstaller l'application.", "Le rapport de diagnostic peut être transmis. L'export de secours, lui, est privé : ne jamais l'envoyer."] }
   };
-  const GROUPES = [["Préparer", ["profil", "eleves", "emploi", "preparer"]], ["Pendant la séance", ["commencer", "appel", "ecrit", "parcours", "progression"]], ["En fin de séance", ["retards", "cloture"]], ["Protéger ses données", ["sauvegarde", "version", "probleme"]]];
+  const GROUPES = [["Préparer", ["profil", "eleves", "emploi", "preparer", "arguments", "documents", "annee", "retenue", "brouillon"]], ["Pendant la séance", ["commencer", "appel", "ecrit", "parcours", "progression"]], ["En fin de séance", ["retards", "cloture"]], ["Protéger ses données", ["sauvegarde", "version", "probleme"]]];
   /* Écran affiché → page du guide. Un écran sans fonction livrée n'a pas de repère « ? ». */
-  const ECRANS = { accueil: "commencer", seance: "commencer", appel: "appel", retards: "retards", ecrit: "ecrit", progression: "progression", cloture: "cloture", classes: "eleves", classe: "eleves", ressources: "preparer", chapitres: "preparer", chapitre: "preparer", preparation: "preparer", parametres: "profil", profil: "profil", config: "profil", "config.creneau": "emploi", sauvegarde: "sauvegarde", essais: "version", assistance: "probleme" };
-  /* Écrans contenant un formulaire : l'aide n'y propose aucun lien, car changer d'écran ferait perdre la saisie en cours. */
-  const FORMULAIRES = ["accueil", "retards", "chapitres", "chapitre", "preparation", "profil", "config"];
+  const ECRANS = { accueil: "commencer", seance: "commencer", appel: "appel", retards: "retards", ecrit: "ecrit", progression: "progression", cloture: "cloture", classes: "eleves", classe: "eleves", ressources: "preparer", chapitres: "preparer", chapitre: "preparer", preparation: "arguments", ensemble: "arguments", annee: "annee", documents: "documents", document: "documents", parametres: "profil", profil: "profil", config: "profil", "config.creneau": "emploi", sauvegarde: "sauvegarde", essais: "version", assistance: "probleme" };
+  /* Écrans contenant un formulaire : l'aide n'y propose aucun lien, pour ne pas interrompre la saisie en cours. */
+  const FORMULAIRES = ["accueil", "retards", "chapitres", "chapitre", "preparation", "document", "profil", "config"];
   const pour = (r, arg) => ECRANS[r + "." + arg] || ECRANS[r] || null;
   return Object.freeze({ PAGES, GROUPES, ECRANS, FORMULAIRES, pour });
 })();
